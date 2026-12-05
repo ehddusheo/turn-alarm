@@ -2,9 +2,11 @@ package kr.turn.alarm;
 
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.telecom.TelecomManager;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -13,6 +15,12 @@ public final class FocusService extends AccessibilityService {
     private static volatile String missionCamera;
     private String foreground;
     private long lastLaunch;
+
+    static boolean available() { return true; }
+
+    static void openSettings(Context context) {
+        context.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
 
     static boolean enabled() { return connected != null; }
 

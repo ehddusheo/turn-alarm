@@ -289,13 +289,14 @@ public final class MainActivity extends Activity {
     }
 
     public final class Bridge {
+        @JavascriptInterface public boolean focusAvailable() { return FocusService.available(); }
         @JavascriptInterface public boolean focusEnabled() { return FocusService.enabled(); }
         @JavascriptInterface public String activeGateId() {
             String id = FocusService.enabled() ? Schedule.activeId(MainActivity.this) : null;
             return id == null ? "" : id;
         }
         @JavascriptInterface public void setupFocus() {
-            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            runOnUiThread(() -> FocusService.openSettings(MainActivity.this));
         }
         @JavascriptInterface public void pickCalendar() { runOnUiThread(MainActivity.this::pickCalendar); }
         @JavascriptInterface public String takeCalendarResult() {

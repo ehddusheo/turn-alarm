@@ -16,14 +16,28 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 mkdir -p "$build/generated" "$build/classes" "$build/dex" "$build/assets/ai/v1/runtime"
 manifest="$source_dir/AndroidManifest.xml"
+resources="$source_dir/res"
+photo_test=${TURN_PHOTO_TEST:-0}
+if [[ $photo_test == 1 ]]; then
+  sed '/<service android:name="\.FocusService"/,/<\/service>/d' "$manifest" > "$build/photo-manifest.xml"
+  manifest="$build/photo-manifest.xml"
+  cp -R "$resources" "$build/res"
+  resources="$build/res"
+  rm "$resources/xml/focus_service.xml" "$resources/values/strings.xml"
+fi
 if [[ ${TURN_DEBUGGABLE:-0} == 1 ]]; then
   sed 's/<application /<application android:debuggable="true" /' "$manifest" > "$build/AndroidManifest.xml"
   manifest="$build/AndroidManifest.xml"
 fi
-"$tools/aapt2" compile --dir "$source_dir/res" -o "$build/resources.zip"
+"$tools/aapt2" compile --dir "$resources" -o "$build/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$manifest" --java "$build/generated" \
   -o "$build/unsigned.apk" "$build/resources.zip"
-find "$source_dir/java" "$build/generated" -name '*.java' -print > "$build/sources.txt"
+if [[ $photo_test == 1 ]]; then
+  find "$source_dir/java" "$build/generated" -name '*.java' ! -name 'FocusService.java' -print > "$build/sources.txt"
+  find "$site/android/src/photo-test/java" -name '*.java' -print >> "$build/sources.txt"
+else
+  find "$source_dir/java" "$build/generated" -name '*.java' -print > "$build/sources.txt"
+fi
 "$java/bin/javac" --release 8 -classpath "$platform" -d "$build/classes" @"$build/sources.txt"
 find "$build/classes" -name '*.class' -print > "$build/classes.txt"
 JAVA_HOME="$java" "$tools/d8" --lib "$platform" --min-api 26 --output "$build/dex" @"$build/classes.txt"

@@ -6,7 +6,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.4.0/hankan-android.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.4.1/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -342,12 +342,15 @@ function monthGrid() {
   return `<div class="month-scroll"><section class="month-grid" aria-label="월간 달력"><div class="month-weekdays">${["월", "화", "수", "목", "금", "토", "일"].map((name) => `<span>${name}</span>`).join("")}</div><div class="month-cells">${cells}</div></section>
     <section class="agenda"><h2>${dayLabel(selected)}</h2>${rows || "<p>예정된 일정이 없어요.</p>"}</section></div>`;
 }
+function focusAvailable() {
+  return android?.focusAvailable?.() ?? Boolean(android?.focusEnabled);
+}
 function permissionsBanner() {
   if (!android)
-    return `<a class="install" href="${download}" aria-label="갤럭시용 한칸 설치">${icon("import")}<span>갤럭시 앱 받기</span></a>`;
+    return `<a class="install" href="${download}" aria-label="갤럭시용 한칸 테스트 앱 설치">${icon("import")}<span>갤럭시 테스트 앱 받기</span></a>`;
   if (!android.exactAllowed() || !android.notificationsAllowed())
     return button("알림 권한 설정", "permissions", "permission");
-  if (!android.focusEnabled?.())
+  if (focusAvailable() && !android.focusEnabled?.())
     return button("집중 잠금 설정", "settings", "permission");
   return "";
 }
@@ -418,11 +421,15 @@ function settingsPage() {
     <button class="button secondary" type="submit">한도 저장</button>
     </form>`;
   const content = android
-    ? `<section class="card settings"><h2>집중 잠금</h2><p>일정 중 다른 앱을 열면 사진 미션으로 돌아와요. 전화와 설정은 사용할 수 있어요.</p>
-        ${button(android.focusEnabled?.() ? "접근성 설정 열기" : "집중 잠금 켜기", "focus", "secondary")}
+    ? `<section class="card settings">${
+        focusAvailable()
+          ? `<h2>집중 잠금</h2><p>일정 중 다른 앱을 열면 사진 미션으로 돌아와요. 전화와 설정은 사용할 수 있어요.</p>
+        ${button(android.focusEnabled?.() ? "접근성 설정 열기" : "집중 잠금 켜기", "focus", "secondary")}`
+          : ""
+      }
         <h2>예약 알림</h2><p>${android.exactAllowed() && android.notificationsAllowed() ? "예약 알림이 켜져 있어요." : "정확한 시간에 알림을 받으려면 권한을 켜 주세요."}</p>
         ${android.exactAllowed() && android.notificationsAllowed() ? "" : button("알림 권한 설정", "permissions", "secondary")}</section>`
-    : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 앱 받기</a></section>`;
+    : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 테스트 앱 받기</a></section>`;
   showPage(
     "설정",
     `${quantity}${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
@@ -894,7 +901,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.4.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.4.1");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
