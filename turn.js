@@ -584,7 +584,7 @@ async function readPhoto(blob, id) {
   busy = "사진 확인 중…";
   renderMission();
   try {
-    const { verifyPhoto } = await import("./vision.js");
+    const { verifyPhoto } = await import("./vision.js?v=1.1.0");
     const verified = await verifyPhoto(blob, question, preset, (message) => {
       if (photoJob === job) {
         busy = message;

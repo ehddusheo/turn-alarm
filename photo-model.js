@@ -21,7 +21,7 @@ env.backends.onnx.wasm.wasmPaths = local("./ai/v1/runtime/");
 
 const siglipId = "onnx-community/siglip2-base-patch16-224-ONNX";
 const clipId = "Xenova/clip-vit-base-patch32";
-const bookThreshold = { min: 0.102, margin: 0.006 };
+
 const defaultThreshold = { min: 0.1, margin: 0.008 };
 const generalScenes = [
   "an unrelated room without the requested object",
@@ -40,7 +40,7 @@ function standardModel() {
   standard ||= Promise.all([
     AutoProcessor.from_pretrained(siglipId),
     SiglipVisionModel.from_pretrained(siglipId, { ...options, dtype: "q4f16" }),
-    fetch(local("./ai/v1/siglip2-presets.json")).then((response) => {
+    fetch(local("./ai/v1/siglip2-presets.json?v=1.1.0")).then((response) => {
       if (!response.ok) throw new Error("SigLIP 2 text embeddings unavailable");
       return response.json();
     }),
@@ -70,9 +70,29 @@ function customModel() {
   return custom;
 }
 
+function brightenDarkPhoto(tensor) {
+  // SigLIP normalizes each channel from [0, 1] to [-1, 1].
+  const pixels = tensor.data;
+  const plane = pixels.length / 3;
+  let luminance = 0;
+  for (let i = 0; i < plane; i++) {
+    luminance +=
+      0.2126 * pixels[i] +
+      0.7152 * pixels[i + plane] +
+      0.0722 * pixels[i + 2 * plane];
+  }
+  const exposure = (1 + luminance / plane) / 2;
+  if (exposure >= 0.31) return;
+  const gain = Math.min(2.3, 0.42 / Math.max(exposure, 0.02));
+  for (let i = 0; i < pixels.length; i++)
+    pixels[i] = Math.min(1, (pixels[i] + 1) * gain - 1);
+}
+
 async function checkStandard(photo, preset) {
   const [processor, model, bank] = await standardModel();
-  const { pooler_output } = await model(await processor(photo));
+  const inputs = await processor(photo);
+  if (preset === "book") brightenDarkPhoto(inputs.pixel_values);
+  const { pooler_output } = await model(inputs);
   const [image] = pooler_output.normalize().tolist();
   const rule = bank[preset];
   const scores = rule.vectors.map((vector) => dot(image, vector));
@@ -80,8 +100,23 @@ async function checkStandard(photo, preset) {
   const average =
     positive.reduce((sum, score) => sum + score, 0) / positive.length;
   const rival = Math.max(...scores.slice(rule.positive));
-  const { min, margin } = preset === "book" ? bookThreshold : defaultThreshold;
-  return average >= min && average - rival >= margin;
+  if (preset === "book") {
+    // Cropped-page prompts can also match a clear spread. Only allow a close
+    // cropped-page score when the independent open-book prompts agree strongly.
+    const gap = average - rival;
+    const ordinaryRival = Math.max(
+      ...scores.slice(rule.positive, rule.positive + rule.ordinaryNegatives),
+    );
+    return (
+      average >= 0.102 &&
+      average - ordinaryRival >= 0.002 &&
+      (gap >= 0.002 || (average >= 0.145 && gap >= -0.01))
+    );
+  }
+  return (
+    average >= defaultThreshold.min &&
+    average - rival >= defaultThreshold.margin
+  );
 }
 
 async function checkCustom(photo, question) {

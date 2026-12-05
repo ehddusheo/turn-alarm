@@ -15,9 +15,12 @@ function resetWorker(current) {
 
 function modelWorker() {
   if (worker) return worker;
-  const current = new Worker(new URL("./photo-model.js", import.meta.url), {
-    type: "module",
-  });
+  const current = new Worker(
+    new URL("./photo-model.js?v=1.1.0", import.meta.url),
+    {
+      type: "module",
+    },
+  );
   current.onmessage = ({ data }) => {
     const job = jobs.get(data.id);
     if (!job) return;
