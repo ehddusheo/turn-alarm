@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
 final class OpenAiPhoto {
+    private static final String DIRECTORY = "https://ehddusheo.github.io/turn-alarm/server/provider.json";
     private static final int MAX_REPLY = 4096;
     private static final int MAX_JPEG = 1_300_000;
 
@@ -30,24 +31,30 @@ final class OpenAiPhoto {
         return preferences(context).getString("server", "");
     }
 
+    static String customServer(Context context) {
+        return preferences(context).getBoolean("managed", false) ? "" : server(context);
+    }
+
     static boolean clear(Context context) {
         return preferences(context).edit().clear().commit();
     }
 
     static JSONObject register(Context context, String address, String key) {
         try {
-            URI origin = new URI(address.trim()).normalize();
-            if (!"https".equalsIgnoreCase(origin.getScheme()) || origin.getHost() == null
-                    || origin.getUserInfo() != null || origin.getQuery() != null || origin.getFragment() != null
-                    || !(origin.getPath().isEmpty() || "/".equals(origin.getPath())))
-                return error("invalid_server");
             if (!key.matches("sk-[a-zA-Z0-9_-]{20,500}")) return error("invalid_key");
-            String server = "https://" + origin.getRawAuthority();
-            JSONObject response = post(server + "/register", "", new JSONObject().put("key", key));
+            boolean managed = address.trim().isEmpty();
+            if (managed) address = request(DIRECTORY, "", null).optString("origin");
+            String server = origin(address);
+            if (managed && (server == null || !server.matches("https://[a-z0-9.-]+\\.workers\\.dev")))
+                return error("directory");
+            if (server == null) return error("invalid_server");
+            JSONObject response = request(server + "/register", "", new JSONObject().put("key", key));
+            PhotoUsage.record(context, response.optJSONObject("usage"), true);
             String token = response.optString("token");
             if (!token.matches("hk1\\.[a-zA-Z0-9_-]{16}\\.[a-zA-Z0-9_-]{40,800}"))
                 return response.has("error") ? response : error("invalid_reply");
-            if (!preferences(context).edit().putString("server", server).putString("token", token).commit())
+            if (!preferences(context).edit().putString("server", server).putString("token", token)
+                    .putBoolean("managed", managed).commit())
                 return error("storage");
             return new JSONObject().put("connected", true);
         } catch (java.net.URISyntaxException exception) {
@@ -69,26 +76,39 @@ final class OpenAiPhoto {
             String preset = event.optString("preset", "custom");
             JSONObject payload = new JSONObject().put("image", image).put("preset", preset);
             if ("custom".equals(preset)) payload.put("condition", event.optString("question"));
-            return post(server + "/verify", token, payload);
+            JSONObject response = request(server + "/verify", token, payload);
+            PhotoUsage.record(context, response.optJSONObject("usage"), false);
+            return response;
         } catch (IOException | JSONException exception) {
             return error("network");
         }
     }
 
-    private static JSONObject post(String address, String token, JSONObject body) throws IOException, JSONException {
+    private static String origin(String address) throws java.net.URISyntaxException {
+        URI url = new URI(address.trim()).normalize();
+        if (!"https".equalsIgnoreCase(url.getScheme()) || url.getHost() == null
+                || url.getUserInfo() != null || url.getQuery() != null || url.getFragment() != null
+                || !(url.getPath().isEmpty() || "/".equals(url.getPath()))) return null;
+        return "https://" + url.getRawAuthority();
+    }
+
+    private static JSONObject request(String address, String token, JSONObject body) throws IOException, JSONException {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(address).openConnection();
         try {
             connection.setConnectTimeout(6500);
             connection.setReadTimeout(22_000);
             connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod("POST");
-            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setUseCaches(false);
+            connection.setRequestMethod(body == null ? "GET" : "POST");
             connection.setRequestProperty("Accept", "application/json");
             if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setDoOutput(true);
-            connection.setFixedLengthStreamingMode(bytes.length);
-            try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+            if (body != null) {
+                connection.setRequestProperty("Content-Type", "application/json");
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+            }
             int status = connection.getResponseCode();
             boolean success = status == 200;
             try (InputStream input = success ? connection.getInputStream() : connection.getErrorStream()) {

@@ -112,6 +112,49 @@ function callProvider(upstream, secret, payload) {
   });
 }
 
+// USD nanos per token at the standard rates published for gpt-5.4-mini.
+const miniRates = { input: 750, cachedInput: 75, output: 4500 };
+const nonnegativeTokens = (value) =>
+  Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+export function photoUsage(result, kind) {
+  const reported = typeof result.model === "string" ? result.model : model;
+  const name = /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(reported) ? reported : model;
+  const rates =
+    name === model || /^gpt-5\.4-mini-\d{4}-\d{2}-\d{2}$/.test(name)
+      ? miniRates
+      : null;
+  const usage = result.usage || {};
+  const input = nonnegativeTokens(usage.input_tokens);
+  const output = nonnegativeTokens(usage.output_tokens);
+  const cached = nonnegativeTokens(usage.input_tokens_details?.cached_tokens);
+  const writes =
+    nonnegativeTokens(usage.input_tokens_details?.cache_write_tokens) || 0;
+  const standard =
+    !result.service_tier ||
+    ["default", "standard"].includes(result.service_tier);
+  // This workflow uses default service and no paid cache writes. Leave other usage unpriced.
+  const cost =
+    rates &&
+    standard &&
+    !writes &&
+    input !== null &&
+    output !== null &&
+    (cached === null || cached <= input)
+      ? (input - (cached || 0)) * rates.input +
+        (cached || 0) * rates.cachedInput +
+        output * rates.output
+      : null;
+  return {
+    kind,
+    model: name,
+    input,
+    output,
+    cached,
+    usdNanos: Number.isSafeInteger(cost) ? cost : null,
+  };
+}
+
 function providerError(response) {
   if (response.status === 429) return json(429, { error: "rate_limit" });
   if (response.status === 401 || response.status === 403)
@@ -124,9 +167,11 @@ export async function handle(request, env, upstream = fetch) {
   const { pathname } = new URL(request.url);
   const register = pathname === "/register" && request.method === "POST";
   const verify = pathname === "/verify" && request.method === "POST";
-  if (!register && !verify) return json(404, { error: "not_found" });
+  const health = pathname === "/health" && request.method === "GET";
+  if (!register && !verify && !health) return json(404, { error: "not_found" });
   const key = await encryptionKey(env);
   if (!key) return json(503, { error: "unconfigured" });
+  if (health) return json(200, { ready: true });
 
   if (register) {
     const { key: secret } = (await readPayload(request, 1200)) || {};
@@ -142,8 +187,11 @@ export async function handle(request, env, upstream = fetch) {
       });
       const error = providerError(response);
       if (error) return error;
-      await response.body?.cancel();
-      return json(200, { token: await seal(key, secret) });
+      const result = await response.json();
+      return json(200, {
+        token: await seal(key, secret),
+        usage: photoUsage(result, "registration"),
+      });
     } catch {
       return json(502, { error: "provider" });
     }
@@ -209,19 +257,23 @@ export async function handle(request, env, upstream = fetch) {
     const error = providerError(response);
     if (error) return error;
     const result = await response.json();
+    const usage = photoUsage(result, "photo");
     const message = result.output
       ?.find((item) => item.type === "message")
       ?.content?.find((part) => part.type === "output_text");
-    if (result.status !== "completed" || !message)
-      return json(502, { error: "provider_output" });
-    const { decision } = JSON.parse(message.text);
-    if (!decisions.includes(decision))
-      return json(502, { error: "provider_output" });
+    let decision;
+    try {
+      decision = JSON.parse(message?.text).decision;
+    } catch {
+      /* Preserve billable usage. */
+    }
+    if (result.status !== "completed" || !decisions.includes(decision))
+      return json(502, { error: "provider_output", usage });
     const feedback =
       preset !== "book" && ["closed_book", "one_page"].includes(decision)
         ? "missing"
         : decision;
-    return json(200, { decision: feedback });
+    return json(200, { decision: feedback, usage });
   } catch (error) {
     return json(error?.name === "TimeoutError" ? 504 : 502, {
       error: "provider",

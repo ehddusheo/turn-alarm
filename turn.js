@@ -6,7 +6,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.2.0/hankan-android.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.3.0/hankan-android.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -409,7 +409,7 @@ function snoozeUsage() {
 function settingsPage() {
   const { used, limit } = snoozeUsage();
   const cloud = android?.openAiServer
-    ? `<section class="card settings"><h2>사진 판독</h2><p>${android.openAiServer() ? "OpenAI 연결됨" : "기기 내 판독 사용 중"}</p>${button("OpenAI 연결 설정", "openai", "secondary")}</section>`
+    ? `<section class="card settings"><h2>사진 판독</h2><p>${android.openAiServer() ? "OpenAI 연결됨" : "기기 내 판독 사용 중"}</p><div class="settings-actions">${button("OpenAI 연결 설정", "openai", "secondary")}${android.openAiUsage ? button("모델별 비용", "cost", "secondary") : ""}</div></section>`
     : "";
   const quantity = `<form id="snooze-form" class="card settings form">
     <h2>미루기</h2><p>오늘 ${used}회 사용 · 모든 일정에 적용</p>
@@ -470,7 +470,9 @@ const photoFeedback = {
 class PhotoProviderError extends Error {}
 function openAiError(code) {
   const messages = {
-    invalid_server: "직접 배포한 서버의 HTTPS 주소를 입력해 주세요.",
+    invalid_server: "서버의 HTTPS 주소를 확인해 주세요.",
+    directory:
+      "한칸 판독 서버 정보를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
     invalid_key: "OpenAI API 키 형식을 확인해 주세요.",
     provider_auth: "OpenAI API 키의 유효 기간과 권한을 확인해 주세요.",
     rate_limit: "OpenAI API 결제 또는 요청 한도를 확인해 주세요.",
@@ -509,12 +511,13 @@ window.turnOpenAiResult = (request, result) => {
 };
 function openAiPage() {
   const server = android.openAiServer();
+  const customServer = android.openAiCustomServer?.() || "";
   showPage(
     "OpenAI 연결",
     `<form id="openai-form" class="card settings form">
-    <p>본인이 배포한 사진 판독 서버에 연결하세요. 판독할 사진은 이 서버를 통해 OpenAI에 전송돼요.</p>
-    <label>서버 주소<input name="server" type="url" autocomplete="off" placeholder="https://내-서버.workers.dev" maxlength="350" value="${esc(server)}" required></label>
+    <p>키를 등록하면 GPT-5.4 mini가 미션 사진을 확인해요.</p>
     <label>내 OpenAI API 키<input name="apiKey" type="password" autocomplete="off" spellcheck="false" maxlength="503" required></label>
+    <details id="custom-relay"><summary>내 서버 사용</summary><label>서버 주소<input name="server" type="url" autocomplete="off" maxlength="350" value="${esc(customServer)}"></label></details>
     <div class="form-actions">${server ? button("연결 해제", "clear-openai", "text") : ""}<button type="submit" class="button primary">등록</button></div>
     </form>`,
     "openai",
@@ -532,7 +535,9 @@ async function registerOpenAi(form) {
   if (clear) clear.disabled = true;
   const result = await openAiRequest(
     "registerOpenAi",
-    form.elements.server.value.trim(),
+    form.querySelector("#custom-relay").open
+      ? form.elements.server.value.trim()
+      : "",
     secret,
   );
   if (result.connected) {
@@ -544,6 +549,50 @@ async function registerOpenAi(form) {
     if (clear) clear.disabled = false;
     toast(openAiError(result.error));
   }
+}
+
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 5,
+  maximumFractionDigits: 7,
+});
+const tokenCount = new Intl.NumberFormat("ko-KR");
+function formatCost(nanos) {
+  return dollars.format(nanos / 1_000_000_000);
+}
+
+function costPage(month) {
+  const { currentMonth, months } = JSON.parse(android.openAiUsage());
+  const periods = [...new Set([currentMonth, ...Object.keys(months)])]
+    .sort()
+    .reverse();
+  if (!periods.includes(month)) month = currentMonth;
+  const models = Object.entries(months[month] || {}).sort(
+    ([, a], [, b]) => (b.usdNanos || 0) - (a.usdNanos || 0),
+  );
+  const total = models.reduce((sum, [, row]) => sum + (row.usdNanos || 0), 0);
+  const unpriced = models.reduce(
+    (sum, [, row]) => sum + (row.unpriced || 0),
+    0,
+  );
+  const rows = models
+    .map(
+      ([model, row]) =>
+        `<article class="cost-row"><h2>${esc(model)}</h2><strong>${formatCost(row.usdNanos || 0)}</strong>
+      <p>사진 ${row.photos || 0}회 · 키 확인 ${row.registrations || 0}회<br>입력 ${tokenCount.format(row.input || 0)} · 출력 ${tokenCount.format(row.output || 0)} 토큰</p></article>`,
+    )
+    .join("");
+  showPage(
+    "모델별 비용",
+    `<section class="card settings form">
+    <label>기록 기간<select id="cost-month">${periods.map((period) => `<option value="${esc(period)}"${month === period ? " selected" : ""}>${esc(period)}</option>`).join("")}</select></label>
+    <div class="cost-total"><span>예상 비용</span><strong>${formatCost(total)}</strong></div>
+    <p>OpenAI 공개 단가 기준 · 이 기기의 요청${unpriced ? ` · 비용 미확인 ${unpriced}회` : ""}</p>
+    ${rows || "<p>이 기간에는 OpenAI 사용 기록이 없어요.</p>"}
+    </section>`,
+    "cost",
+  );
 }
 
 function presetOptions(preset = "book", allowCustom = true) {
@@ -766,7 +815,7 @@ async function readPhoto(blob, id, jpeg) {
       verified = result.decision === "pass";
       feedback = photoFeedback[result.decision];
     } else {
-      const { verifyPhoto } = await import("./vision.js?v=1.2.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.3.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = message;
@@ -850,7 +899,8 @@ window.turnBack = () => {
   if (routeGate()) return true;
   if (screen === "calendar") return false;
   clearPhoto();
-  if (screen === "import" || screen === "openai") settingsPage();
+  if (screen === "import" || screen === "openai" || screen === "cost")
+    settingsPage();
   else openCalendar();
   return true;
 };
@@ -1055,6 +1105,7 @@ app.addEventListener("click", (event) => {
   if (action === "today") openCalendar(today());
   if (action === "settings") settingsPage();
   if (action === "openai") openAiPage();
+  if (action === "cost") costPage();
   if (action === "clear-openai" && android.clearOpenAi()) settingsPage();
   if (action === "focus") android?.setupFocus?.();
   if (action === "permissions") android?.setupAlarms();
@@ -1079,6 +1130,7 @@ app.addEventListener("click", (event) => {
   }
 });
 app.addEventListener("change", ({ target }) => {
+  if (target.id === "cost-month") costPage(target.value);
   if (target.name === "preset" && target.form?.id === "event-form")
     target.form.querySelector("[data-custom]").hidden =
       target.value !== "custom";

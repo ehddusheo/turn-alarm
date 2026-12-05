@@ -786,3 +786,43 @@ input[type="checkbox"] {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.settings-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#openai-form details summary {
+  color: var(--muted);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+#openai-form details label {
+  margin-top: 8px;
+}
+.cost-total,
+.cost-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.cost-total strong {
+  font-size: 1.32rem;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+.cost-row {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.cost-row h2 {
+  overflow-wrap: anywhere;
+}
+.cost-row p {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.cost-row strong {
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}

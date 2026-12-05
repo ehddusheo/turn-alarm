@@ -310,6 +310,9 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String snoozeUsage() { return Schedule.snoozeUsage(MainActivity.this); }
         @JavascriptInterface public String setSnoozeLimit(int limit) { return Schedule.setSnoozeLimit(MainActivity.this, limit); }
         @JavascriptInterface public String openAiServer() { return OpenAiPhoto.server(MainActivity.this); }
+        @JavascriptInterface public String openAiCustomServer() { return OpenAiPhoto.customServer(MainActivity.this); }
+        @JavascriptInterface public String openAiUsage() { return PhotoUsage.snapshot(MainActivity.this); }
+
         @JavascriptInterface public boolean clearOpenAi() {
             return (!FocusService.enabled() || Schedule.activeId(MainActivity.this) == null) && OpenAiPhoto.clear(MainActivity.this);
         }

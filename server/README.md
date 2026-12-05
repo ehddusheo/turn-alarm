@@ -2,14 +2,20 @@
 
 한칸 Android 앱은 사용자가 지정한 HTTPS 서버를 통해 자기 OpenAI API 키를 등록합니다. 서버는 등록 중 실제 OpenAI Responses API 호출로 모델 접근을 확인합니다. 한칸은 서버에서 받은 사진 판독 전용 토큰을 기기에 저장합니다.
 
-## 서버 만들기
+## 갤럭시에서 연결하기
 
-아래 명령은 Cloudflare Workers를 예로 듭니다. 직접 운영하는 서버의 실행 환경에는 `server/photo-worker.mjs`의 `fetch` 핸들러를 배포할 수 있습니다. 앱은 HTTPS 원점 아래의 `POST /register`와 `POST /verify`를 사용합니다.
+앱의 **설정 → OpenAI 연결 설정**에서 [본인 OpenAI API 키](https://platform.openai.com/api-keys)만 등록합니다. 한칸의 기본 판독 서버 정보는 `provider.json`에서 읽습니다. API 키 등록에는 짧은 OpenAI 연결 확인 요청이 포함됩니다.
+
+**설정 → 모델별 비용**에는 이 기기에서 OpenAI가 반환한 모델, 사진 판독과 키 확인 요청 수, 입력·출력 토큰, 월별 USD 예상 비용이 기록됩니다. GPT-5.4 mini의 공개 표준 단가를 사용합니다. 입력 100만 토큰당 $0.75, 캐시 입력 $0.075, 출력 $4.50입니다. 판정이 거절되더라도 OpenAI가 해당 요청의 토큰 사용량을 반환하면 기록합니다. 사용량을 받지 못했거나 지원하지 않는 단가가 적용된 요청의 금액은 추정하지 않습니다. 다른 서비스에서 호출한 API 비용과 계정 할인·부가세는 OpenAI 청구 화면에서 확인할 수 있습니다. [모델 단가](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [OpenAI 사용량](https://platform.openai.com/usage)
+
+## 자체 서버 연결
+
+아래 명령은 Cloudflare Workers를 예로 듭니다. 직접 운영하는 서버의 실행 환경에는 `server/photo-worker.mjs`의 `fetch` 핸들러를 배포할 수 있습니다. 앱은 HTTPS 원점 아래의 `POST /register`와 `POST /verify`를 사용합니다. `GET /health`로 등록 서버의 시작 상태를 확인합니다.
 
 1. 저장소를 체크아웃하고 `server` 폴더에서 `npx wrangler login`을 실행합니다.
 2. `npx wrangler deploy`를 실행하고 배포 결과에 나온 `https://….workers.dev` 주소를 확인합니다.
 3. `openssl rand -hex 32`로 등록 토큰을 암호화할 값을 생성합니다. 이 값을 `npx wrangler secret put HANKAN_REGISTRATION_KEY`가 묻는 입력란에 넣습니다.
-4. 갤럭시에서 **한칸 → 설정 → OpenAI 연결 설정**을 열고, 본인 서버 주소와 [본인 OpenAI 프로젝트의 API 키](https://platform.openai.com/api-keys)를 입력합니다. **등록**을 누르면 실제 연결을 확인합니다.
+4. 갤럭시에서 **한칸 → 설정 → OpenAI 연결 설정 → 내 서버 사용**을 열고, 본인 서버 주소와 [본인 OpenAI 프로젝트의 API 키](https://platform.openai.com/api-keys)를 입력합니다. **등록**을 누르면 실제 연결을 확인합니다.
 5. 앱에서 사진 미션을 열고 촬영합니다. OpenAI 호출은 키가 속한 API 프로젝트에 청구됩니다.
 
 등록 서버는 키로 OpenAI 연결을 확인한 뒤 서버에서만 복호화할 수 있는 토큰을 반환합니다. 한칸 앱은 원본 키를 저장하지 않습니다. 서버는 등록 요청 또는 판독 요청에서만 키를 사용하고 키와 사진을 디스크나 데이터베이스에 저장하지 않습니다. 판독 요청에는 조건에 필요한 사진과 사진 조건만 포함하며, Responses API에 `store: false`를 보냅니다. OpenAI 서비스의 데이터 처리 조건은 해당 계정에 적용됩니다.
