@@ -1,6 +1,6 @@
 # 한칸 OpenAI 연결
 
-한칸 Android 앱은 사용자가 지정한 HTTPS 서버를 통해 자기 OpenAI API 키를 등록합니다. 서버는 등록 중 실제 OpenAI Responses API 호출로 모델 접근을 확인합니다. 한칸은 서버에서 받은 사진 판독 전용 토큰을 기기에 저장합니다.
+한칸 Android 앱은 기본 HTTPS 판독 서버 또는 사용자가 지정한 서버를 통해 OpenAI API 키를 등록합니다. 서버는 등록 중 실제 OpenAI Responses API 호출로 모델 접근을 확인합니다. 한칸은 서버에서 받은 사진 판독 전용 토큰을 기기에 저장합니다.
 
 ## 갤럭시에서 연결하기
 

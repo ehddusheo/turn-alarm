@@ -268,7 +268,7 @@ export async function handle(request, env, upstream = fetch) {
       /* Preserve billable usage. */
     }
     if (result.status !== "completed" || !decisions.includes(decision))
-      return json(502, { error: "provider_output", usage });
+      return json(200, { error: "provider_output", usage });
     const feedback =
       preset !== "book" && ["closed_book", "one_page"].includes(decision)
         ? "missing"
