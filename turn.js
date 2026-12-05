@@ -6,7 +6,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.1.0/hankan-android.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.2.0/hankan-android.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -54,11 +54,28 @@ const localTime = (value) => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
+const defaultSnoozeLimit = 2;
 let browserEvents = [];
+let browserSnoozeLimit = defaultSnoozeLimit;
+let browserSnoozeDays = {};
+
+function loadBrowserState(saved) {
+  const state = JSON.parse(saved);
+  browserEvents = Array.isArray(state) ? state : state?.events || [];
+  browserSnoozeDays = state?.snoozeDays || {};
+  browserSnoozeLimit = state?.snoozeLimit ?? defaultSnoozeLimit;
+}
+function browserState() {
+  return JSON.stringify({
+    events: browserEvents,
+    snoozeDays: browserSnoozeDays,
+    snoozeLimit: browserSnoozeLimit,
+  });
+}
 if (!android) {
   try {
     const saved = localStorage.getItem(key);
-    if (saved) browserEvents = JSON.parse(saved);
+    if (saved) loadBrowserState(saved);
     else {
       const prior = JSON.parse(
         localStorage.getItem("turn-location-calendar-v1"),
@@ -86,7 +103,7 @@ if (!android) {
             done: old.status !== "ready",
           };
         });
-      localStorage.setItem(key, JSON.stringify(browserEvents));
+      localStorage.setItem(key, browserState());
     }
   } catch {
     browserEvents = [];
@@ -177,7 +194,7 @@ function mutate(method, payload) {
     return android[method](
       method === "save" ? JSON.stringify(payload) : payload,
     );
-  const previous = JSON.stringify(browserEvents);
+  const previous = browserState();
   const event = eventFor(method === "save" ? payload.id : payload);
   if (method === "save") {
     if (payload.id && (!event || event.done)) return "일정을 수정할 수 없어요.";
@@ -192,13 +209,15 @@ function mutate(method, payload) {
     browserEvents = browserEvents.filter((item) => item.id !== payload);
   else if (method === "complete" && event && !event.done) event.done = true;
   else if (method === "snooze" && event && canSnooze(event)) {
+    const day = today();
+    browserSnoozeDays[day] = (browserSnoozeDays[day] || 0) + 1;
     event.snoozes = (event.snoozes || 0) + 1;
     event.dueAt = Date.now() + tenMinutes;
   } else return "일정 상태를 확인해 주세요.";
   try {
-    localStorage.setItem(key, JSON.stringify(browserEvents));
+    localStorage.setItem(key, browserState());
   } catch {
-    browserEvents = JSON.parse(previous);
+    loadBrowserState(previous);
     refreshEvents();
     return "일정을 저장하지 못했어요.";
   }
@@ -383,7 +402,20 @@ function showPage(title, body, name) {
   screen = name;
   app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1></header>${body}`;
 }
+function snoozeUsage() {
+  if (android?.snoozeUsage) return JSON.parse(android.snoozeUsage());
+  return { limit: browserSnoozeLimit, used: browserSnoozeDays[today()] || 0 };
+}
 function settingsPage() {
+  const { used, limit } = snoozeUsage();
+  const cloud = android?.openAiServer
+    ? `<section class="card settings"><h2>사진 판독</h2><p>${android.openAiServer() ? "OpenAI 연결됨" : "기기 내 판독 사용 중"}</p>${button("OpenAI 연결 설정", "openai", "secondary")}</section>`
+    : "";
+  const quantity = `<form id="snooze-form" class="card settings form">
+    <h2>미루기</h2><p>오늘 ${used}회 사용 · 모든 일정에 적용</p>
+    <label>하루 한도<input name="limit" type="number" inputmode="numeric" min="0" step="1" value="${limit}" required></label>
+    <button class="button secondary" type="submit">한도 저장</button>
+    </form>`;
   const content = android
     ? `<section class="card settings"><h2>집중 잠금</h2><p>일정 중 다른 앱을 열면 사진 미션으로 돌아와요. 전화와 설정은 사용할 수 있어요.</p>
         ${button(android.focusEnabled?.() ? "접근성 설정 열기" : "집중 잠금 켜기", "focus", "secondary")}
@@ -392,10 +424,128 @@ function settingsPage() {
     : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 앱 받기</a></section>`;
   showPage(
     "설정",
-    `${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
+    `${quantity}${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
     "settings",
   );
 }
+async function saveSnoozeLimit(form) {
+  const limit = form.elements.limit.valueAsNumber;
+  if (!Number.isInteger(limit) || limit < 0 || limit > 2_147_483_647)
+    return toast("0 이상의 횟수를 입력해 주세요.");
+  if (android) {
+    const error = android.setSnoozeLimit(limit);
+    if (error) return toast(error);
+  } else {
+    const write = () => {
+      loadBrowserState(localStorage.getItem(key));
+      const previous = browserSnoozeLimit;
+      browserSnoozeLimit = limit;
+      try {
+        localStorage.setItem(key, browserState());
+      } catch {
+        browserSnoozeLimit = previous;
+        throw new Error("미루기 한도를 저장하지 못했어요.");
+      }
+    };
+    try {
+      if (navigator.locks)
+        await navigator.locks.request("hankan-calendar", write);
+      else write();
+    } catch (error) {
+      return toast(error.message);
+    }
+  }
+  refreshEvents();
+  if (screen === "settings") settingsPage();
+  toast("하루 미루기 한도를 저장했어요.");
+}
+
+const photoFeedback = {
+  one_page: "책의 양쪽 페이지와 가운데 접힌 부분이 보이게 찍어 주세요.",
+  closed_book: "책을 펼친 뒤 속 페이지가 보이게 찍어 주세요.",
+  unclear: "빛이 있는 곳에서 초점을 맞춰 다시 찍어 주세요.",
+  missing: "미션에 적힌 장면이 잘 보이게 다시 찍어 주세요.",
+};
+
+class PhotoProviderError extends Error {}
+function openAiError(code) {
+  const messages = {
+    invalid_server: "직접 배포한 서버의 HTTPS 주소를 입력해 주세요.",
+    invalid_key: "OpenAI API 키 형식을 확인해 주세요.",
+    provider_auth: "OpenAI API 키의 유효 기간과 권한을 확인해 주세요.",
+    rate_limit: "OpenAI API 결제 또는 요청 한도를 확인해 주세요.",
+    unconfigured: "서버의 등록 설정을 확인해 주세요.",
+    unauthorized: "설정에서 OpenAI를 다시 연결해 주세요.",
+    invalid_event: "현재 일정에서 사진을 다시 찍어 주세요.",
+    invalid_photo: "사진을 다시 찍어 주세요.",
+    storage: "OpenAI 연결을 저장하지 못했어요.",
+  };
+  return (
+    messages[code] ||
+    "OpenAI에 연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."
+  );
+}
+let openAiSequence = 0;
+const openAiJobs = new Map();
+function openAiRequest(action, ...args) {
+  const request = ++openAiSequence;
+  return new Promise((resolve) => {
+    const finish = (result) => {
+      clearTimeout(timeout);
+      openAiJobs.delete(request);
+      resolve(result);
+    };
+    const timeout = setTimeout(() => finish({ error: "network" }), 31_000);
+    openAiJobs.set(request, finish);
+    try {
+      android[action](request, ...args);
+    } catch {
+      finish({ error: "network" });
+    }
+  });
+}
+window.turnOpenAiResult = (request, result) => {
+  openAiJobs.get(request)?.(JSON.parse(result));
+};
+function openAiPage() {
+  const server = android.openAiServer();
+  showPage(
+    "OpenAI 연결",
+    `<form id="openai-form" class="card settings form">
+    <p>본인이 배포한 사진 판독 서버에 연결하세요. 판독할 사진은 이 서버를 통해 OpenAI에 전송돼요.</p>
+    <label>서버 주소<input name="server" type="url" autocomplete="off" placeholder="https://내-서버.workers.dev" maxlength="350" value="${esc(server)}" required></label>
+    <label>내 OpenAI API 키<input name="apiKey" type="password" autocomplete="off" spellcheck="false" maxlength="503" required></label>
+    <div class="form-actions">${server ? button("연결 해제", "clear-openai", "text") : ""}<button type="submit" class="button primary">등록</button></div>
+    </form>`,
+    "openai",
+  );
+}
+async function registerOpenAi(form) {
+  const control = form.querySelector('button[type="submit"]');
+  if (control.disabled) return;
+  const input = form.elements.apiKey;
+  const secret = input.value.trim();
+  input.value = "";
+  control.disabled = true;
+  control.textContent = "등록 중…";
+  const clear = form.querySelector('[data-action="clear-openai"]');
+  if (clear) clear.disabled = true;
+  const result = await openAiRequest(
+    "registerOpenAi",
+    form.elements.server.value.trim(),
+    secret,
+  );
+  if (result.connected) {
+    if (screen === "openai") settingsPage();
+    toast("OpenAI를 연결했어요.");
+  } else {
+    control.disabled = false;
+    control.textContent = "등록";
+    if (clear) clear.disabled = false;
+    toast(openAiError(result.error));
+  }
+}
+
 function presetOptions(preset = "book", allowCustom = true) {
   const options = [
     ...Object.entries(presets).map(([id, value]) => [id, value[0]]),
@@ -494,8 +644,8 @@ function saveForm(form) {
   openCalendar(dayKey(startsAt));
 }
 
-function canSnooze(event) {
-  return !event.done && (event.snoozes || 0) < 2 && Date.now() >= event.dueAt;
+function canSnooze(event, usage = snoozeUsage()) {
+  return !event.done && usage.used < usage.limit && Date.now() >= event.dueAt;
 }
 function clearPhoto() {
   photoJob = undefined;
@@ -527,7 +677,8 @@ function renderMission() {
   const event = eventFor();
   if (!event) return openCalendar();
   const locked = activeGate() === event.id;
-  const left = 2 - (event.snoozes || 0);
+  const usage = snoozeUsage();
+  const left = Math.max(0, usage.limit - usage.used);
   const pending = event.dueAt > Date.now();
   const status =
     busy ||
@@ -543,7 +694,7 @@ function renderMission() {
     ? ""
     : `<div class="mission-actions">
     <button type="button" class="button primary" data-action="photo"${busy || pending ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
-    <button type="button" class="button secondary" data-action="snooze"${canSnooze(event) ? "" : " disabled"}>${left ? `10분 미루기 · ${left}회 남음` : "미루기 2회 사용함"}</button></div>`;
+    <button type="button" class="button secondary" data-action="snooze"${canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
   app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${edit}</header>
     <section class="mission ${locked ? "active" : ""}" aria-label="사진 미션">
       <div class="mission-inner">${locked ? `<div class="lock-symbol">${icon("lock")}</div>` : ""}
@@ -553,7 +704,11 @@ function renderMission() {
       <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
       </div>${controls}</section>`;
   const now = Date.now();
-  const next = locked ? getEnd(event) : pending ? event.dueAt : 0;
+  const tomorrow = +atDay(addDays(today(), 1));
+  const next = Math.min(
+    tomorrow,
+    locked ? getEnd(event) : pending ? event.dueAt : tomorrow,
+  );
   if (!event.done && next > now && next - now < 2_147_000_000) {
     refreshHandle = setTimeout(
       () => {
@@ -563,9 +718,28 @@ function renderMission() {
     );
   }
 }
-function snooze() {
+async function snooze() {
+  const id = eventId;
+  if (!android && navigator.locks) {
+    try {
+      await navigator.locks.request("hankan-calendar", () => {
+        loadBrowserState(localStorage.getItem(key));
+        refreshEvents();
+        if (eventId === id && screen === "mission") snoozeCurrent();
+      });
+    } catch {
+      toast("미루기를 저장하지 못했어요.");
+    }
+    return;
+  }
+  snoozeCurrent();
+}
+function snoozeCurrent() {
   const event = eventFor();
-  if (!event || !canSnooze(event)) return;
+  if (!event || !canSnooze(event)) {
+    if (event) renderMission();
+    return;
+  }
   const error = mutate("snooze", event.id);
   if (error) return toast(error);
   clearPhoto();
@@ -574,7 +748,7 @@ function snooze() {
   openCalendar();
   toast(`${localTime(next)}에 다시 알려드릴게요.`);
 }
-async function readPhoto(blob, id) {
+async function readPhoto(blob, id, jpeg) {
   if (screen !== "mission" || id !== eventId || eventFor()?.done) return;
   const { question, preset } = eventFor();
   clearPhoto();
@@ -584,23 +758,35 @@ async function readPhoto(blob, id) {
   busy = "사진 확인 중…";
   renderMission();
   try {
-    const { verifyPhoto } = await import("./vision.js?v=1.1.0");
-    const verified = await verifyPhoto(blob, question, preset, (message) => {
-      if (photoJob === job) {
-        busy = message;
-        renderMission();
-      }
-    });
+    let verified;
+    let feedback;
+    if (jpeg && android?.openAiServer?.()) {
+      const result = await openAiRequest("verifyOpenAi", id, jpeg);
+      if (result.error) throw new PhotoProviderError(openAiError(result.error));
+      verified = result.decision === "pass";
+      feedback = photoFeedback[result.decision];
+    } else {
+      const { verifyPhoto } = await import("./vision.js?v=1.2.0");
+      verified = await verifyPhoto(blob, question, preset, (message) => {
+        if (photoJob === job) {
+          busy = message;
+          renderMission();
+        }
+      });
+    }
     if (photoJob !== job || eventId !== id || screen !== "mission") return;
     if (verified) {
       const error = mutate("complete", id);
       if (error) throw new Error(error);
       clearPhoto();
       refreshEvents();
-    } else outcome = "조건이 사진에 잘 보이게 다시 찍어 주세요.";
-  } catch {
+    } else outcome = feedback || "조건이 사진에 잘 보이게 다시 찍어 주세요.";
+  } catch (error) {
     if (photoJob === job)
-      outcome = "사진을 확인하지 못했어요. 다시 찍어 주세요.";
+      outcome =
+        error instanceof PhotoProviderError
+          ? error.message
+          : "연결을 확인하고 다시 시도해 주세요.";
   } finally {
     if (
       photoJob === job ||
@@ -644,7 +830,7 @@ window.turnReadCamera = () => {
   const bytes = Uint8Array.from(atob(jpeg), (character) =>
     character.charCodeAt(0),
   );
-  readPhoto(new Blob([bytes], { type: "image/jpeg" }), id);
+  readPhoto(new Blob([bytes], { type: "image/jpeg" }), id, jpeg);
 };
 window.turnReadLaunch = () => {
   const id = android?.takeLaunchId();
@@ -664,7 +850,7 @@ window.turnBack = () => {
   if (routeGate()) return true;
   if (screen === "calendar") return false;
   clearPhoto();
-  if (screen === "import") settingsPage();
+  if (screen === "import" || screen === "openai") settingsPage();
   else openCalendar();
   return true;
 };
@@ -868,6 +1054,8 @@ app.addEventListener("click", (event) => {
   }
   if (action === "today") openCalendar(today());
   if (action === "settings") settingsPage();
+  if (action === "openai") openAiPage();
+  if (action === "clear-openai" && android.clearOpenAi()) settingsPage();
   if (action === "focus") android?.setupFocus?.();
   if (action === "permissions") android?.setupAlarms();
   if (action === "import") {
@@ -910,6 +1098,8 @@ app.addEventListener("submit", (event) => {
   if (routeGate()) return;
   if (event.target.id === "event-form") saveForm(event.target);
   if (event.target.id === "import-form") saveImport(event.target);
+  if (event.target.id === "snooze-form") saveSnoozeLimit(event.target);
+  if (event.target.id === "openai-form") registerOpenAi(event.target);
 });
 refreshEvents();
 openCalendar();

@@ -13,10 +13,12 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.UUID;
 
 final class Schedule {
-    static final int MAX_SNOOZES = 2;
+    private static final int DEFAULT_DAILY_SNOOZES = 2;
     static final long TEN_MINUTES = 600_000L;
     static final long LATE_WINDOW = TEN_MINUTES;
     static final String FIRE = "kr.turn.alarm.FIRE";
@@ -108,17 +110,62 @@ final class Schedule {
         }
     }
 
+    private static String snoozeDay(long time) {
+        return Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toString();
+    }
+
+    private static JSONObject snoozeDays(SharedPreferences prefs) {
+        try { return new JSONObject(prefs.getString("snooze_days", "{}")); }
+        catch (JSONException error) { return new JSONObject(); }
+    }
+
+    static String snoozeUsage(Context context) {
+        synchronized (LOCK) {
+            SharedPreferences prefs = preferences(context);
+            try {
+                return new JSONObject().put("limit", prefs.getInt("daily_snooze_limit", DEFAULT_DAILY_SNOOZES))
+                        .put("used", snoozeDays(prefs).optInt(snoozeDay(System.currentTimeMillis()))).toString();
+            } catch (JSONException error) { throw new IllegalStateException(error); }
+        }
+    }
+
+    static String setSnoozeLimit(Context context, int limit) {
+        synchronized (LOCK) {
+            if (limit < 0) return "0 이상의 횟수를 입력해 주세요.";
+            if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
+            return preferences(context).edit().putInt("daily_snooze_limit", limit).commit()
+                    ? "" : "미루기 한도를 저장하지 못했어요.";
+        }
+    }
+
+    static JSONObject photoCondition(Context context, String id) {
+        synchronized (LOCK) {
+            JSONObject event = eventIn(read(context), id);
+            if (event == null || event.optBoolean("done") || event.optLong("dueAt") > System.currentTimeMillis())
+                return null;
+            return event;
+        }
+    }
+
     static String snooze(Context context, String id) {
         synchronized (LOCK) {
             try {
                 JSONArray events = read(context);
                 JSONObject event = eventIn(events, id);
                 if (event == null || event.optBoolean("done")) return "진행 중인 일정을 찾을 수 없어요.";
-                if (event.optInt("snoozes") >= MAX_SNOOZES) return "미루기 2회를 모두 사용했어요.";
-                if (event.optLong("dueAt") > System.currentTimeMillis()) return "예약 시간이 되면 미룰 수 있어요.";
+                long now = System.currentTimeMillis();
+                if (event.optLong("dueAt") > now) return "예약 시간이 되면 미룰 수 있어요.";
+                SharedPreferences prefs = preferences(context);
+                JSONObject days = snoozeDays(prefs);
+                String day = snoozeDay(now);
+                int used = days.optInt(day);
+                if (used >= prefs.getInt("daily_snooze_limit", DEFAULT_DAILY_SNOOZES))
+                    return "오늘 미루기 한도를 모두 사용했어요.";
                 event.put("snoozes", event.optInt("snoozes") + 1)
-                        .put("dueAt", System.currentTimeMillis() + TEN_MINUTES).put("notifiedAt", 0);
-                if (!write(context, events)) return "미루기를 저장하지 못했어요.";
+                        .put("dueAt", now + TEN_MINUTES).put("notifiedAt", 0);
+                days.put(day, used + 1);
+                if (!prefs.edit().putString("events", events.toString()).putString("snooze_days", days.toString()).commit())
+                    return "미루기를 저장하지 못했어요.";
                 cancelNotification(context, id);
                 arm(context, event);
                 return "";

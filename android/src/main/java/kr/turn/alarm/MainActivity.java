@@ -281,6 +281,13 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void deliverOpenAi(int request, JSONObject result) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || web == null) return;
+            web.evaluateJavascript("window.turnOpenAiResult?.(" + request + "," + JSONObject.quote(result.toString()) + ")", null);
+        });
+    }
+
     public final class Bridge {
         @JavascriptInterface public boolean focusEnabled() { return FocusService.enabled(); }
         @JavascriptInterface public String activeGateId() {
@@ -300,6 +307,20 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String save(String event) { return Schedule.edit(MainActivity.this, event); }
         @JavascriptInterface public String remove(String id) { return Schedule.remove(MainActivity.this, id); }
         @JavascriptInterface public String snooze(String id) { return Schedule.snooze(MainActivity.this, id); }
+        @JavascriptInterface public String snoozeUsage() { return Schedule.snoozeUsage(MainActivity.this); }
+        @JavascriptInterface public String setSnoozeLimit(int limit) { return Schedule.setSnoozeLimit(MainActivity.this, limit); }
+        @JavascriptInterface public String openAiServer() { return OpenAiPhoto.server(MainActivity.this); }
+        @JavascriptInterface public boolean clearOpenAi() {
+            return (!FocusService.enabled() || Schedule.activeId(MainActivity.this) == null) && OpenAiPhoto.clear(MainActivity.this);
+        }
+        @JavascriptInterface public void registerOpenAi(int request, String server, String key) {
+            if (FocusService.enabled() && Schedule.activeId(MainActivity.this) != null) return;
+            if (server.length() > 350 || key.length() > 504) return;
+            new Thread(() -> deliverOpenAi(request, OpenAiPhoto.register(MainActivity.this, server, key)), "hankan-openai-register").start();
+        }
+        @JavascriptInterface public void verifyOpenAi(int request, String id, String jpeg) {
+            new Thread(() -> deliverOpenAi(request, OpenAiPhoto.verify(MainActivity.this, id, jpeg)), "hankan-openai-verify").start();
+        }
         @JavascriptInterface public String complete(String id) { return Schedule.complete(MainActivity.this, id); }
         @JavascriptInterface public boolean notificationsAllowed() { return AlarmReceiver.notificationsAllowed(MainActivity.this) && AlarmReceiver.channelAllowed(MainActivity.this); }
         @JavascriptInterface public boolean exactAllowed() { return Schedule.exactAllowed(MainActivity.this); }

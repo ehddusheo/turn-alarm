@@ -1,0 +1,4 @@
+name = "hankan-photo"
+main = "photo-worker.mjs"
+compatibility_date = "2026-12-06"
+workers_dev = true

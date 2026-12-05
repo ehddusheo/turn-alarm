@@ -16,7 +16,7 @@ function resetWorker(current) {
 function modelWorker() {
   if (worker) return worker;
   const current = new Worker(
-    new URL("./photo-model.js?v=1.1.0", import.meta.url),
+    new URL("./photo-model.js?v=1.2.0", import.meta.url),
     {
       type: "module",
     },
