@@ -310,16 +310,14 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String snoozeUsage() { return Schedule.snoozeUsage(MainActivity.this); }
         @JavascriptInterface public String setSnoozeLimit(int limit) { return Schedule.setSnoozeLimit(MainActivity.this, limit); }
         @JavascriptInterface public String openAiServer() { return OpenAiPhoto.server(MainActivity.this); }
-        @JavascriptInterface public String openAiCustomServer() { return OpenAiPhoto.customServer(MainActivity.this); }
         @JavascriptInterface public String openAiUsage() { return PhotoUsage.snapshot(MainActivity.this); }
 
         @JavascriptInterface public boolean clearOpenAi() {
             return (!FocusService.enabled() || Schedule.activeId(MainActivity.this) == null) && OpenAiPhoto.clear(MainActivity.this);
         }
-        @JavascriptInterface public void registerOpenAi(int request, String server, String key) {
+        @JavascriptInterface public void activateBeta(int request, String code) {
             if (FocusService.enabled() && Schedule.activeId(MainActivity.this) != null) return;
-            if (server.length() > 350 || key.length() > 504) return;
-            new Thread(() -> deliverOpenAi(request, OpenAiPhoto.register(MainActivity.this, server, key)), "hankan-openai-register").start();
+            new Thread(() -> deliverOpenAi(request, OpenAiPhoto.activate(MainActivity.this, code)), "hankan-activate-beta").start();
         }
         @JavascriptInterface public void verifyOpenAi(int request, String id, String jpeg) {
             new Thread(() -> deliverOpenAi(request, OpenAiPhoto.verify(MainActivity.this, id, jpeg)), "hankan-openai-verify").start();

@@ -2,3 +2,11 @@ name = "hankan-photo"
 main = "photo-worker.mjs"
 compatibility_date = "2026-12-01"
 workers_dev = true
+
+[[durable_objects.bindings]]
+name = "BETA_USAGE"
+class_name = "BetaUsage"
+
+[[migrations]]
+tag = "beta-usage-v1"
+new_sqlite_classes = ["BetaUsage"]

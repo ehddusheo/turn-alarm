@@ -24,42 +24,30 @@ final class OpenAiPhoto {
     private OpenAiPhoto() {}
 
     private static SharedPreferences preferences(Context context) {
-        return context.getSharedPreferences("hankan_photo_provider", Context.MODE_PRIVATE);
+        return context.getSharedPreferences("hankan_beta_access", Context.MODE_PRIVATE);
     }
 
     static String server(Context context) {
         return preferences(context).getString("server", "");
     }
 
-    static String customServer(Context context) {
-        return preferences(context).getBoolean("managed", false) ? "" : server(context);
-    }
-
     static boolean clear(Context context) {
         return preferences(context).edit().clear().commit();
     }
 
-    static JSONObject register(Context context, String address, String key) {
+    static JSONObject activate(Context context, String code) {
+        if (!code.matches("hc1\\.[A-Za-z0-9_-]{24,64}")) return error("invalid_invite");
         try {
-            if (!key.matches("sk-[a-zA-Z0-9_-]{20,500}")) return error("invalid_key");
-            boolean managed = address.trim().isEmpty();
-            if (managed) address = request(DIRECTORY, "", null).optString("origin");
+            String address = request(DIRECTORY, "", null).optString("origin");
             String server = origin(address);
-            if (managed && (server == null || !server.matches("https://[a-z0-9.-]+\\.workers\\.dev")))
+            if (server == null || !server.matches("https://[a-z0-9.-]+\\.workers\\.dev"))
                 return error("directory");
-            if (server == null) return error("invalid_server");
-            JSONObject response = request(server + "/register", "", new JSONObject().put("key", key));
-            PhotoUsage.record(context, response.optJSONObject("usage"), true);
-            String token = response.optString("token");
-            if (!token.matches("hk1\\.[a-zA-Z0-9_-]{16}\\.[a-zA-Z0-9_-]{40,800}"))
-                return response.has("error") ? response : error("invalid_reply");
-            if (!preferences(context).edit().putString("server", server).putString("token", token)
-                    .putBoolean("managed", managed).commit())
+            JSONObject response = request(server + "/beta/status", code, new JSONObject());
+            if (!response.optBoolean("active")) return response.has("error") ? response : error("invalid_reply");
+            if (!preferences(context).edit().putString("server", server).putString("token", code).commit())
                 return error("storage");
-            return new JSONObject().put("connected", true);
-        } catch (java.net.URISyntaxException exception) {
-            return error("invalid_server");
-        } catch (IOException | JSONException exception) {
+            return response;
+        } catch (java.net.URISyntaxException | IOException | JSONException exception) {
             return error("network");
         }
     }
@@ -76,7 +64,7 @@ final class OpenAiPhoto {
             String preset = event.optString("preset", "custom");
             JSONObject payload = new JSONObject().put("image", image).put("preset", preset);
             if ("custom".equals(preset)) payload.put("condition", event.optString("question"));
-            JSONObject response = request(server + "/verify", token, payload);
+            JSONObject response = request(server + "/beta/verify", token, payload);
             PhotoUsage.record(context, response.optJSONObject("usage"), false);
             return response;
         } catch (IOException | JSONException exception) {

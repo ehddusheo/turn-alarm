@@ -6,7 +6,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.3.0/hankan-android.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.4.0/hankan-android.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -408,9 +408,10 @@ function snoozeUsage() {
 }
 function settingsPage() {
   const { used, limit } = snoozeUsage();
-  const cloud = android?.openAiServer
-    ? `<section class="card settings"><h2>사진 판독</h2><p>${android.openAiServer() ? "OpenAI 연결됨" : "기기 내 판독 사용 중"}</p><div class="settings-actions">${button("OpenAI 연결 설정", "openai", "secondary")}${android.openAiUsage ? button("모델별 비용", "cost", "secondary") : ""}</div></section>`
-    : "";
+  const active = betaConnected();
+  const cloud = `<section class="card settings"><h2>사진 판독</h2><p>${active ? "한칸 AI 이용 중" : "기기 내 사진 판독 사용 중"}</p>
+    <div class="settings-actions">${button(active ? "AI 이용 설정" : "초대 코드 입력", "openai", "secondary")}
+    ${android?.openAiUsage ? button("모델별 비용", "cost", "secondary") : ""}</div></section>`;
   const quantity = `<form id="snooze-form" class="card settings form">
     <h2>미루기</h2><p>오늘 ${used}회 사용 · 모든 일정에 적용</p>
     <label>하루 한도<input name="limit" type="number" inputmode="numeric" min="0" step="1" value="${limit}" required></label>
@@ -473,11 +474,14 @@ function openAiError(code) {
     invalid_server: "서버의 HTTPS 주소를 확인해 주세요.",
     directory:
       "한칸 판독 서버 정보를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
-    invalid_key: "OpenAI API 키 형식을 확인해 주세요.",
-    provider_auth: "OpenAI API 키의 유효 기간과 권한을 확인해 주세요.",
-    rate_limit: "OpenAI API 결제 또는 요청 한도를 확인해 주세요.",
-    unconfigured: "서버의 등록 설정을 확인해 주세요.",
-    unauthorized: "설정에서 OpenAI를 다시 연결해 주세요.",
+    invalid_invite: "한칸 베타 초대 코드를 확인해 주세요.",
+    provider_auth: "현재 한칸 AI를 준비 중이에요. 잠시 뒤 다시 시도해 주세요.",
+    rate_limit: "한칸 AI 사용량이 몰렸어요. 잠시 뒤 다시 찍어 주세요.",
+    billing_required: "운영자 API 잔액이 부족해요.",
+    unconfigured: "현재 한칸 AI를 준비 중이에요. 잠시 뒤 다시 시도해 주세요.",
+    unauthorized: "설정에서 유효한 한칸 초대 코드를 입력해 주세요.",
+    beta_limit: "오늘 또는 이번 달의 AI 판독 횟수를 모두 사용했어요.",
+    provider_output: "사진 판정이 완료되지 않았어요. 다시 시도해 주세요.",
     invalid_event: "현재 일정에서 사진을 다시 찍어 주세요.",
     invalid_photo: "사진을 다시 찍어 주세요.",
     storage: "OpenAI 연결을 저장하지 못했어요.",
@@ -509,44 +513,104 @@ function openAiRequest(action, ...args) {
 window.turnOpenAiResult = (request, result) => {
   openAiJobs.get(request)?.(JSON.parse(result));
 };
+let webBeta;
+if (!android) {
+  try {
+    webBeta = JSON.parse(sessionStorage.getItem("hankan-beta-access"));
+  } catch {
+    /* Start a fresh browser session. */
+  }
+}
+
+function betaConnected() {
+  return android ? Boolean(android.openAiServer()) : Boolean(webBeta?.code);
+}
 function openAiPage() {
-  const server = android.openAiServer();
-  const customServer = android.openAiCustomServer?.() || "";
   showPage(
-    "OpenAI 연결",
+    "한칸 AI 이용",
     `<form id="openai-form" class="card settings form">
-    <p>키를 등록하면 GPT-5.4 mini가 미션 사진을 확인해요.</p>
-    <label>내 OpenAI API 키<input name="apiKey" type="password" autocomplete="off" spellcheck="false" maxlength="503" required></label>
-    <details id="custom-relay"><summary>내 서버 사용</summary><label>서버 주소<input name="server" type="url" autocomplete="off" maxlength="350" value="${esc(customServer)}"></label></details>
-    <div class="form-actions">${server ? button("연결 해제", "clear-openai", "text") : ""}<button type="submit" class="button primary">등록</button></div>
+    <p>초대 코드를 한 번 입력하면 한칸 AI가 미션 사진을 판독해요.</p>
+    <label>초대 코드<input name="invite" type="password" autocomplete="off" spellcheck="false" maxlength="68" required></label>
+    <div class="form-actions">${betaConnected() ? button("연결 해제", "clear-openai", "text") : ""}<button type="submit" class="button primary">이용 시작</button></div>
     </form>`,
     "openai",
   );
 }
+async function betaFetch(origin, path, code, payload) {
+  const response = await fetch(`${origin}/beta/${path}`, {
+    method: "POST",
+    credentials: "omit",
+    redirect: "error",
+    headers: {
+      Authorization: `Bearer ${code}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30_000),
+  });
+  return response.json();
+}
+
+async function activateWebBeta(code) {
+  if (!/^hc1\.[A-Za-z0-9_-]{24,64}$/.test(code))
+    return { error: "invalid_invite" };
+  try {
+    const { origin } = await (
+      await fetch("./server/provider.json", { cache: "no-store" })
+    ).json();
+    if (
+      typeof origin !== "string" ||
+      !/^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(origin)
+    )
+      return { error: "directory" };
+    const result = await betaFetch(origin, "status", code, {});
+    if (result.active) {
+      webBeta = { origin, code };
+      sessionStorage.setItem("hankan-beta-access", JSON.stringify(webBeta));
+    }
+    return result;
+  } catch {
+    return { error: "network" };
+  }
+}
+
+async function verifyWebBeta(blob, preset, condition) {
+  const source = await createImageBitmap(blob);
+  const scale = Math.min(1, 768 / Math.max(source.width, source.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(source.width * scale));
+  canvas.height = Math.max(1, Math.round(source.height * scale));
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+  source.close();
+  const image = canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
+  try {
+    return await betaFetch(webBeta.origin, "verify", webBeta.code, {
+      image,
+      preset,
+      condition,
+    });
+  } catch {
+    return { error: "network" };
+  }
+}
+
 async function registerOpenAi(form) {
   const control = form.querySelector('button[type="submit"]');
   if (control.disabled) return;
-  const input = form.elements.apiKey;
-  const secret = input.value.trim();
+  const input = form.elements.invite;
+  const code = input.value.trim();
   input.value = "";
   control.disabled = true;
-  control.textContent = "등록 중…";
-  const clear = form.querySelector('[data-action="clear-openai"]');
-  if (clear) clear.disabled = true;
-  const result = await openAiRequest(
-    "registerOpenAi",
-    form.querySelector("#custom-relay").open
-      ? form.elements.server.value.trim()
-      : "",
-    secret,
-  );
-  if (result.connected) {
+  control.textContent = "연결 중…";
+  const result = android
+    ? await openAiRequest("activateBeta", code)
+    : await activateWebBeta(code);
+  if (result.active) {
     if (screen === "openai") settingsPage();
-    toast("OpenAI를 연결했어요.");
+    toast("한칸 AI를 연결했어요.");
   } else {
     control.disabled = false;
-    control.textContent = "등록";
-    if (clear) clear.disabled = false;
+    control.textContent = "이용 시작";
     toast(openAiError(result.error));
   }
 }
@@ -809,16 +873,31 @@ async function readPhoto(blob, id, jpeg) {
   try {
     let verified;
     let feedback;
-    if (jpeg && android?.openAiServer?.()) {
-      const result = await openAiRequest("verifyOpenAi", id, jpeg);
-      if (result.error) throw new PhotoProviderError(openAiError(result.error));
-      verified = result.decision === "pass";
-      feedback = photoFeedback[result.decision];
-    } else {
-      const { verifyPhoto } = await import("./vision.js?v=1.3.0");
+    let usingFallback = false;
+    if (betaConnected() && (jpeg || !android)) {
+      const result = android
+        ? await openAiRequest("verifyOpenAi", id, jpeg)
+        : await verifyWebBeta(blob, preset, question);
+      if (!result.error) {
+        verified = result.decision === "pass";
+        feedback = photoFeedback[result.decision];
+      } else {
+        usingFallback = [
+          "billing_required",
+          "rate_limit",
+          "beta_limit",
+          "unconfigured",
+          "network",
+        ].includes(result.error);
+        if (!usingFallback)
+          throw new PhotoProviderError(openAiError(result.error));
+      }
+    }
+    if (verified === undefined) {
+      const { verifyPhoto } = await import("./vision.js?v=1.4.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
-          busy = message;
+          busy = usingFallback ? "기기에서 사진 확인 중…" : message;
           renderMission();
         }
       });
@@ -829,7 +908,13 @@ async function readPhoto(blob, id, jpeg) {
       if (error) throw new Error(error);
       clearPhoto();
       refreshEvents();
-    } else outcome = feedback || "조건이 사진에 잘 보이게 다시 찍어 주세요.";
+      if (usingFallback) toast("기기에서 사진을 확인했어요.");
+    } else
+      outcome =
+        feedback ||
+        (usingFallback
+          ? "기기에서 조건을 확인하지 못했어요. 안내에 맞춰 다시 찍어 주세요."
+          : "조건이 사진에 잘 보이게 다시 찍어 주세요.");
   } catch (error) {
     if (photoJob === job)
       outcome =
@@ -1106,7 +1191,15 @@ app.addEventListener("click", (event) => {
   if (action === "settings") settingsPage();
   if (action === "openai") openAiPage();
   if (action === "cost") costPage();
-  if (action === "clear-openai" && android.clearOpenAi()) settingsPage();
+  if (action === "clear-openai") {
+    if (android) {
+      if (android.clearOpenAi()) settingsPage();
+    } else {
+      webBeta = undefined;
+      sessionStorage.removeItem("hankan-beta-access");
+      settingsPage();
+    }
+  }
   if (action === "focus") android?.setupFocus?.();
   if (action === "permissions") android?.setupAlarms();
   if (action === "import") {

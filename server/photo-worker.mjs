@@ -1,3 +1,6 @@
+import { betaLedger, betaMember } from "./beta-usage.mjs";
+export { BetaUsage } from "./beta-usage.mjs";
+
 const model = "gpt-5.4-mini";
 const maxBody = 1_310_720;
 const maxImage = 1_300_000;
@@ -155,23 +158,87 @@ export function photoUsage(result, kind) {
   };
 }
 
-function providerError(response) {
-  if (response.status === 429) return json(429, { error: "rate_limit" });
+async function providerError(response) {
+  if (response.status === 429) {
+    const info = await response.json().catch(() => null);
+    const exhausted = [
+      "insufficient_quota",
+      "credit_balance_exhausted",
+      "organization_spend_limit_exceeded",
+      "project_spend_limit_exceeded",
+      "api_key_spend_limit_exceeded",
+    ];
+    return json(429, {
+      error: exhausted.includes(info?.error?.code)
+        ? "billing_required"
+        : "rate_limit",
+    });
+  }
   if (response.status === 401 || response.status === 403)
     return json(503, { error: "provider_auth" });
   if (!response.ok) return json(502, { error: "provider" });
   return null;
 }
 
+const betaOrigin = "https://ehddusheo.github.io";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": betaOrigin,
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 export async function handle(request, env, upstream = fetch) {
+  const browser = request.headers.get("Origin") === betaOrigin;
+  if (browser && request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: corsHeaders });
+  let response;
+  try {
+    response = await route(request, env, upstream);
+  } catch {
+    response = json(503, { error: "unconfigured" });
+  }
+  if (browser)
+    for (const [name, value] of Object.entries(corsHeaders))
+      response.headers.set(name, value);
+  return response;
+}
+
+async function route(request, env, upstream) {
   const { pathname } = new URL(request.url);
   const register = pathname === "/register" && request.method === "POST";
   const verify = pathname === "/verify" && request.method === "POST";
+  const beta = pathname === "/beta/verify" && request.method === "POST";
+  const status = pathname === "/beta/status" && request.method === "POST";
+  const summary = pathname === "/beta/admin/usage" && request.method === "POST";
   const health = pathname === "/health" && request.method === "GET";
-  if (!register && !verify && !health) return json(404, { error: "not_found" });
-  const key = await encryptionKey(env);
-  if (!key) return json(503, { error: "unconfigured" });
-  if (health) return json(200, { ready: true });
+  if (!register && !verify && !health && !beta && !status && !summary)
+    return json(404, { error: "not_found" });
+  if (health)
+    return json(200, {
+      ready: true,
+      betaConfigured: Boolean(
+        env.OPENAI_API_KEY && env.HANKAN_BETA_INVITES && env.BETA_USAGE,
+      ),
+    });
+
+  const authorization = request.headers.get("Authorization") || "";
+  if (summary) {
+    if (
+      !env.HANKAN_ADMIN_TOKEN ||
+      authorization !== `Bearer ${env.HANKAN_ADMIN_TOKEN}`
+    )
+      return json(401, { error: "unauthorized" });
+    return json(200, await (await betaLedger(env, "/summary", {})).json());
+  }
+  const member =
+    beta || status ? await betaMember(authorization.slice(7), env) : null;
+  if ((beta || status) && (!authorization.startsWith("Bearer ") || !member))
+    return json(401, { error: "unauthorized" });
+  if (status)
+    return json(200, await (await betaLedger(env, "/status", member)).json());
+
+  const key = beta ? null : await encryptionKey(env);
+  if (!beta && !key) return json(503, { error: "unconfigured" });
 
   if (register) {
     const { key: secret } = (await readPayload(request, 1200)) || {};
@@ -185,7 +252,7 @@ export async function handle(request, env, upstream = fetch) {
         input: "Reply only OK.",
         max_output_tokens: 24,
       });
-      const error = providerError(response);
+      const error = await providerError(response);
       if (error) return error;
       const result = await response.json();
       return json(200, {
@@ -197,8 +264,11 @@ export async function handle(request, env, upstream = fetch) {
     }
   }
 
-  const secret = await unseal(request, key);
-  if (!secret) return json(401, { error: "unauthorized" });
+  const secret = beta ? env.OPENAI_API_KEY : await unseal(request, key);
+  if (!secret)
+    return json(beta ? 503 : 401, {
+      error: beta ? "unconfigured" : "unauthorized",
+    });
   const payload = await readPayload(request);
   const { image, preset, condition } = payload || {};
   if (
@@ -216,6 +286,10 @@ export async function handle(request, env, upstream = fetch) {
   )
     return json(400, { error: "invalid_photo" });
 
+  if (beta) {
+    const reservation = await betaLedger(env, "/reserve", member);
+    if (!reservation.ok) return json(429, { error: "beta_limit" });
+  }
   try {
     const response = await callProvider(upstream, secret, {
       max_output_tokens: 100,
@@ -254,10 +328,17 @@ export async function handle(request, env, upstream = fetch) {
         },
       },
     });
-    const error = providerError(response);
+    const error = await providerError(response);
     if (error) return error;
     const result = await response.json();
     const usage = photoUsage(result, "photo");
+    if (beta) {
+      try {
+        await betaLedger(env, "/record", { usage });
+      } catch {
+        /* A successful verdict is independent of the cost summary. */
+      }
+    }
     const message = result.output
       ?.find((item) => item.type === "message")
       ?.content?.find((part) => part.type === "output_text");
