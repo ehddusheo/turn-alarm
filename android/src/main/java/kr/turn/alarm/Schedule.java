@@ -1,0 +1,207 @@
+package kr.turn.alarm;
+
+import android.app.AlarmManager;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.UUID;
+
+final class Schedule {
+    static final int MAX_SNOOZES = 2;
+    static final long TEN_MINUTES = 600_000L;
+    static final long LATE_WINDOW = TEN_MINUTES;
+    static final String FIRE = "kr.turn.alarm.FIRE";
+    static final String OPEN = "kr.turn.alarm.OPEN";
+    static final String EXTRA_ID = "eventId";
+    static final String EXTRA_DUE = "dueAt";
+    private static final Object LOCK = new Object();
+
+    private Schedule() {}
+
+    private static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences("turn_schedule", Context.MODE_PRIVATE);
+    }
+
+    private static JSONArray read(Context context) {
+        try { return new JSONArray(preferences(context).getString("events", "[]")); }
+        catch (JSONException error) { return new JSONArray(); }
+    }
+
+    static String snapshot(Context context) {
+        synchronized (LOCK) { return read(context).toString(); }
+    }
+
+    private static JSONObject eventIn(JSONArray events, String id) {
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event != null && id.equals(event.optString("id"))) return event;
+        }
+        return null;
+    }
+
+    private static boolean write(Context context, JSONArray events) {
+        return preferences(context).edit().putString("events", events.toString()).commit();
+    }
+
+    static String edit(Context context, String raw) {
+        synchronized (LOCK) {
+            try {
+                JSONObject input = new JSONObject(raw);
+                String id = input.optString("id");
+                String title = input.optString("title").trim();
+                String instruction = input.optString("instruction").trim();
+                String question = input.optString("question").trim();
+                long start = input.optLong("startsAt");
+                if (title.isEmpty() || title.length() > 60 || instruction.isEmpty() || instruction.length() > 160
+                        || question.isEmpty() || question.length() > 240 || start <= 0) return "일정과 사진 조건을 확인해 주세요.";
+                JSONArray events = read(context);
+                JSONObject current = id.isEmpty() ? null : eventIn(events, id);
+                if (!id.isEmpty() && current == null) return "일정을 찾을 수 없어요.";
+                if (current != null && current.optBoolean("done")) return "완료한 일정은 수정할 수 없어요.";
+                boolean reschedule = current == null || current.optLong("startsAt") != start;
+                if (reschedule && start < System.currentTimeMillis()) return "지금보다 이후 시각을 선택해 주세요.";
+                if (current == null) {
+                    id = UUID.randomUUID().toString();
+                    current = new JSONObject().put("id", id);
+                    events.put(current);
+                }
+                current.put("title", title).put("instruction", instruction).put("question", question)
+                        .put("preset", input.optString("preset", "custom")).put("startsAt", start);
+                if (reschedule) current.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
+                if (!write(context, events)) return "일정을 저장하지 못했어요.";
+                if (reschedule) cancelNotification(context, id);
+                arm(context, current);
+                return "";
+            } catch (JSONException error) { return "일정을 저장하지 못했어요."; }
+        }
+    }
+
+    static String snooze(Context context, String id) {
+        synchronized (LOCK) {
+            try {
+                JSONArray events = read(context);
+                JSONObject event = eventIn(events, id);
+                if (event == null || event.optBoolean("done")) return "진행 중인 일정을 찾을 수 없어요.";
+                if (event.optInt("snoozes") >= MAX_SNOOZES) return "미루기 2회를 모두 사용했어요.";
+                if (event.optLong("dueAt") > System.currentTimeMillis()) return "예약 시간이 되면 미룰 수 있어요.";
+                event.put("snoozes", event.optInt("snoozes") + 1)
+                        .put("dueAt", System.currentTimeMillis() + TEN_MINUTES).put("notifiedAt", 0);
+                if (!write(context, events)) return "미루기를 저장하지 못했어요.";
+                cancelNotification(context, id);
+                arm(context, event);
+                return "";
+            } catch (JSONException error) { return "미루기를 저장하지 못했어요."; }
+        }
+    }
+
+    static String complete(Context context, String id) {
+        synchronized (LOCK) {
+            try {
+                JSONArray events = read(context);
+                JSONObject event = eventIn(events, id);
+                if (event == null || event.optBoolean("done")) return "진행 중인 일정을 찾을 수 없어요.";
+                event.put("done", true);
+                if (!write(context, events)) return "사진 판독 결과를 저장하지 못했어요.";
+                cancel(context, id);
+                return "";
+            } catch (JSONException error) { return "사진 판독 결과를 저장하지 못했어요."; }
+        }
+    }
+
+    static String remove(Context context, String id) {
+        synchronized (LOCK) {
+            JSONArray events = read(context);
+            JSONArray remaining = new JSONArray();
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.optJSONObject(i);
+                if (event != null && !id.equals(event.optString("id"))) remaining.put(event);
+            }
+            if (!write(context, remaining)) return "일정을 삭제하지 못했어요.";
+            cancel(context, id);
+            return "";
+        }
+    }
+
+    static boolean exactAllowed(Context context) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        return manager != null && (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms());
+    }
+
+    private static Uri uri(String kind, String id) {
+        return Uri.parse("turn-internal://" + kind + "/" + Uri.encode(id));
+    }
+
+    static PendingIntent openIntent(Context context, String id) {
+        Intent intent = new Intent(context, MainActivity.class).setAction(OPEN).setData(uri("open", id))
+                .putExtra(EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent fireIntent(Context context, String id, long due, int flags) {
+        Intent intent = new Intent(context, AlarmReceiver.class).setAction(FIRE).setData(uri("fire", id))
+                .putExtra(EXTRA_ID, id).putExtra(EXTRA_DUE, due);
+        return PendingIntent.getBroadcast(context, 0, intent, flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void arm(Context context, JSONObject event) {
+        if (!exactAllowed(context) || event.optBoolean("done") || event.optLong("notifiedAt") != 0) return;
+        long due = event.optLong("dueAt");
+        long now = System.currentTimeMillis();
+        if (due <= 0 || now - due > LATE_WINDOW) return;
+        String id = event.optString("id");
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        try {
+            manager.setAlarmClock(new AlarmManager.AlarmClockInfo(Math.max(due, now + 300), openIntent(context, id)),
+                    fireIntent(context, id, due, PendingIntent.FLAG_UPDATE_CURRENT));
+        } catch (SecurityException ignored) { /* The user revoked exact-alarm access while this alarm was being set. */ }
+    }
+
+    static void rearm(Context context) {
+        synchronized (LOCK) {
+            JSONArray events = read(context);
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.optJSONObject(i);
+                if (event != null) arm(context, event);
+            }
+        }
+    }
+
+    static void fire(Context context, String id, long due) {
+        synchronized (LOCK) {
+            JSONArray events = read(context);
+            JSONObject event = eventIn(events, id);
+            long now = System.currentTimeMillis();
+            if (event == null || event.optBoolean("done") || event.optLong("dueAt") != due
+                    || event.optLong("notifiedAt") != 0 || now < due || now - due > LATE_WINDOW
+                    || !AlarmReceiver.notificationsAllowed(context)) return;
+            try {
+                event.put("notifiedAt", due);
+                if (write(context, events)) AlarmReceiver.notifyOnce(context, event);
+            } catch (JSONException ignored) { /* Invalid records do not trigger alarms. */ }
+        }
+    }
+
+    private static void cancelNotification(Context context, String id) {
+        NotificationManager notifications = context.getSystemService(NotificationManager.class);
+        if (notifications != null) notifications.cancel(id, 1);
+    }
+
+    private static void cancel(Context context, String id) {
+        PendingIntent intent = fireIntent(context, id, 0, PendingIntent.FLAG_NO_CREATE);
+        if (intent != null) {
+            AlarmManager manager = context.getSystemService(AlarmManager.class);
+            if (manager != null) manager.cancel(intent);
+            intent.cancel();
+        }
+        cancelNotification(context, id);
+    }
+}
