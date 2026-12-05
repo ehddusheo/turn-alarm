@@ -20,11 +20,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
     static void createChannels(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
-        NotificationChannel alerts = new NotificationChannel(ALERTS, "턴 예약 알림", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel alerts = new NotificationChannel(ALERTS, "한칸 예약 알림", NotificationManager.IMPORTANCE_DEFAULT);
         alerts.setDescription("일정의 첫 예약 시각에 한 번 알립니다.");
         alerts.enableVibration(false);
         manager.createNotificationChannel(alerts);
-        NotificationChannel followUp = new NotificationChannel(FOLLOW_UP, "턴 미룬 일정", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel followUp = new NotificationChannel(FOLLOW_UP, "한칸 미룬 일정", NotificationManager.IMPORTANCE_LOW);
         followUp.setDescription("미룬 일정은 소리 없이 알립니다.");
         followUp.setSound(null, null);
         followUp.enableVibration(false);
@@ -69,7 +69,10 @@ public final class AlarmReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (Schedule.FIRE.equals(action)) {
             String id = intent.getStringExtra(Schedule.EXTRA_ID);
-            if (id != null) Schedule.fire(context, id, intent.getLongExtra(Schedule.EXTRA_DUE, 0));
+            if (id != null) {
+                Schedule.fire(context, id, intent.getLongExtra(Schedule.EXTRA_DUE, 0));
+                FocusService.onAlarm();
+            }
         } else if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED.equals(action)) {
             createChannels(context);

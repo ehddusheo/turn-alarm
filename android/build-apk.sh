@@ -27,31 +27,16 @@ find "$source_dir/java" "$build/generated" -name '*.java' -print > "$build/sourc
 "$java/bin/javac" --release 8 -classpath "$platform" -d "$build/classes" @"$build/sources.txt"
 find "$build/classes" -name '*.class' -print > "$build/classes.txt"
 JAVA_HOME="$java" "$tools/d8" --lib "$platform" --min-api 26 --output "$build/dex" @"$build/classes.txt"
-cp "$site/index.html" "$site/turn.css" "$site/turn.js" "$site/vision.js" "$site/photo-model.js" "$build/assets/"
+cp "$site/index.html" "$site/turn.css" "$site/turn.js" "$site/vision.js" \
+  "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$build/assets/"
+cp -R "$site/vendor" "$site/licenses" "$build/assets/"
 cp "$site/ai/v1/runtime/transformers.min.js" "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.mjs" \
   "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.wasm" "$build/assets/ai/v1/runtime/"
-cp -R "$site/licenses" "$build/assets/licenses"
-cp "$site/ai/v1/presets.json" "$build/assets/ai/v1/"
+cp "$site/ai/v1/siglip2-presets.json" "$build/assets/ai/v1/"
 cp -R "$site/ai/v1/models" "$build/assets/ai/v1/models"
-rm "$build/assets/ai/v1/models/Xenova/clip-vit-base-patch32/onnx/text_model_quantized.onnx"
-model_id=HuggingFaceTB/SmolVLM2-500M-Video-Instruct
-revision=4cde9d208e19519c36917aa170fffc7e381aa0ad
-weights="${TURN_MODEL_DIR:-$build/weights}"
-mkdir -p "$weights"
-destination="$build/assets/ai/v1/models/$model_id"
-mkdir -p "$destination"
-while read -r _ file; do
-  if [[ ! -f "$weights/$file" ]]; then
-    mkdir -p "$(dirname "$weights/$file")"
-    curl --fail --silent --show-error --location --retry 2 "https://huggingface.co/$model_id/resolve/$revision/$file" -o "$weights/$file"
-  fi
-  mkdir -p "$(dirname "$destination/$file")"
-  cp "$weights/$file" "$destination/$file"
-done < "$site/android/vision-assets.sha256"
-(cd "$destination" && shasum -a 256 -c "$site/android/vision-assets.sha256")
 cp "$build/dex/classes.dex" "$build/classes.dex"
-(cd "$build" && zip -q -r unsigned.apk classes.dex assets -x 'assets/models/*/onnx/*' 'assets/ai/v1/models/*/onnx/*' && \
-  zip -0 -q -r unsigned.apk "assets/ai/v1/models/$model_id/onnx" "assets/ai/v1/models/Xenova/clip-vit-base-patch32/onnx")
+(cd "$build" && zip -q -r unsigned.apk classes.dex assets -x 'assets/ai/v1/models/*/onnx/*' && \
+  zip -0 -q -r unsigned.apk assets/ai/v1/models/*/*/onnx)
 "$tools/zipalign" -f -p 4 "$build/unsigned.apk" "$build/aligned.apk"
 JAVA_HOME="$java" "$tools/apksigner" sign --ks "$key" --ks-key-alias turn --ks-pass "file:$password" \
   --out "$output" "$build/aligned.apk"

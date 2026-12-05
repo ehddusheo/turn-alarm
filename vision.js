@@ -2,10 +2,23 @@ let worker;
 let sequence = 0;
 const jobs = new Map();
 
+function resetWorker(current) {
+  if (worker !== current) return;
+  for (const job of jobs.values()) {
+    clearTimeout(job.timeout);
+    job.reject(new Error("Photo verification unavailable"));
+  }
+  jobs.clear();
+  current.terminate();
+  worker = undefined;
+}
+
 function modelWorker() {
   if (worker) return worker;
-  worker = new Worker(new URL('./photo-model.js', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }) => {
+  const current = new Worker(new URL("./photo-model.js", import.meta.url), {
+    type: "module",
+  });
+  current.onmessage = ({ data }) => {
     const job = jobs.get(data.id);
     if (!job) return;
     if (data.status) {
@@ -13,15 +26,12 @@ function modelWorker() {
       return;
     }
     jobs.delete(data.id);
+    clearTimeout(job.timeout);
     if (data.error) job.reject(new Error(data.error));
     else job.resolve(data.passed);
   };
-  worker.onerror = () => {
-    for (const job of jobs.values()) job.reject(new Error('Photo verification unavailable'));
-    jobs.clear();
-    worker.terminate();
-    worker = undefined;
-  };
+  current.onerror = () => resetWorker(current);
+  worker = current;
   return worker;
 }
 
@@ -29,7 +39,8 @@ export function verifyPhoto(blob, question, preset, update) {
   const id = ++sequence;
   const current = modelWorker();
   return new Promise((resolve, reject) => {
-    jobs.set(id, { resolve, reject, update });
+    const timeout = setTimeout(() => resetWorker(current), 45_000);
+    jobs.set(id, { resolve, reject, update, timeout });
     current.postMessage({ id, blob, question, preset });
   });
 }

@@ -2,19 +2,30 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5f6f1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f7f8fc" />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co; worker-src 'self' blob:; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>턴 · 사진 알림</title>
+    <title>한칸</title>
+    <link rel="icon" href="hankan.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="turn.css" />
   </head>
   <body>
     <main id="app" class="shell"></main>
-    <input id="photo-input" type="file" accept="image/*" capture="environment" hidden />
+    <input
+      id="photo-input"
+      type="file"
+      accept="image/*"
+      capture="environment"
+      hidden
+    />
+    <input id="calendar-input" type="file" accept=".ics,text/calendar" hidden />
     <p id="notice" class="notice" role="status" hidden></p>
     <script type="module" src="turn.js"></script>
   </body>

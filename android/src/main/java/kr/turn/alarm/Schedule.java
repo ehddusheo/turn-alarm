@@ -48,6 +48,26 @@ final class Schedule {
         return null;
     }
 
+    static String activeId(Context context) {
+        synchronized (LOCK) {
+            JSONArray events = read(context);
+            long now = System.currentTimeMillis();
+            String id = null;
+            long earliest = Long.MAX_VALUE;
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.optJSONObject(i);
+                if (event == null || event.optBoolean("done")) continue;
+                long due = event.optLong("dueAt");
+                long end = event.optLong("endsAt", event.optLong("startsAt") + 2_700_000L);
+                if (due > 0 && due <= now && now < end && due < earliest) {
+                    id = event.optString("id");
+                    earliest = due;
+                }
+            }
+            return id;
+        }
+    }
+
     private static boolean write(Context context, JSONArray events) {
         return preferences(context).edit().putString("events", events.toString()).commit();
     }
@@ -61,11 +81,14 @@ final class Schedule {
                 String instruction = input.optString("instruction").trim();
                 String question = input.optString("question").trim();
                 long start = input.optLong("startsAt");
+                long end = input.optLong("endsAt", start + 2_700_000L);
+                if (end <= start || end - start > 86_400_000L) return "일정 시간은 24시간 이내로 설정해 주세요.";
                 if (title.isEmpty() || title.length() > 60 || instruction.isEmpty() || instruction.length() > 160
                         || question.isEmpty() || question.length() > 240 || start <= 0) return "일정과 사진 조건을 확인해 주세요.";
                 JSONArray events = read(context);
                 JSONObject current = id.isEmpty() ? null : eventIn(events, id);
                 if (!id.isEmpty() && current == null) return "일정을 찾을 수 없어요.";
+                if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
                 if (current != null && current.optBoolean("done")) return "완료한 일정은 수정할 수 없어요.";
                 boolean reschedule = current == null || current.optLong("startsAt") != start;
                 if (reschedule && start < System.currentTimeMillis()) return "지금보다 이후 시각을 선택해 주세요.";
@@ -75,7 +98,7 @@ final class Schedule {
                     events.put(current);
                 }
                 current.put("title", title).put("instruction", instruction).put("question", question)
-                        .put("preset", input.optString("preset", "custom")).put("startsAt", start);
+                        .put("preset", input.optString("preset", "custom")).put("startsAt", start).put("endsAt", end);
                 if (reschedule) current.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
                 if (!write(context, events)) return "일정을 저장하지 못했어요.";
                 if (reschedule) cancelNotification(context, id);
@@ -120,6 +143,7 @@ final class Schedule {
     static String remove(Context context, String id) {
         synchronized (LOCK) {
             JSONArray events = read(context);
+            if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
             JSONArray remaining = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.optJSONObject(i);

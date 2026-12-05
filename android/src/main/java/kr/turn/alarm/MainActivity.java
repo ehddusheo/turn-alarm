@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
@@ -28,6 +29,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -36,9 +39,11 @@ public final class MainActivity extends Activity {
     private static final String START_URL = "https://" + HOST + "/assets/index.html";
     private static final int CAMERA_REQUEST = 4;
     private static final int NOTIFICATION_REQUEST = 5;
+    private static final int CALENDAR_REQUEST = 6;
     private WebView web;
     private volatile String launchId;
     private volatile String photoResult;
+    private volatile String calendarResult;
     private File capture;
     private String photoEventId;
 
@@ -58,7 +63,7 @@ public final class MainActivity extends Activity {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
-        web.setBackgroundColor(0xfff5f6f1);
+        web.setBackgroundColor(0xfff7f8fc);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -77,7 +82,9 @@ public final class MainActivity extends Activity {
                 String asset = path.substring("/assets/".length());
                 String mime = asset.endsWith(".html") ? "text/html" : asset.endsWith(".css") ? "text/css"
                         : (asset.endsWith(".js") || asset.endsWith(".mjs")) ? "application/javascript"
-                        : asset.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
+                        : asset.endsWith(".wasm") ? "application/wasm"
+                        : asset.endsWith(".svg") ? "image/svg+xml"
+                        : asset.endsWith(".json") ? "application/json" : "application/octet-stream";
                 try {
                     return new WebResourceResponse(mime, mime.startsWith("application/wasm") ? null : "UTF-8", 200, "OK",
                             Collections.singletonMap("Cache-Control", "no-store"), getAssets().open(asset));
@@ -154,9 +161,12 @@ public final class MainActivity extends Activity {
             Uri uri = Uri.parse("content://kr.turn.alarm.photo/" + capture.getName());
             Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
                     .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            camera.setClipData(ClipData.newRawUri("턴 사진", uri));
+            camera.setClipData(ClipData.newRawUri("한칸 사진", uri));
+            ResolveInfo resolved = getPackageManager().resolveActivity(camera, PackageManager.MATCH_DEFAULT_ONLY);
+            if (resolved != null) FocusService.setMissionCamera(resolved.activityInfo.packageName);
             startActivityForResult(camera, CAMERA_REQUEST);
         } catch (Exception error) {
+            FocusService.setMissionCamera(null);
             if (capture != null) capture.delete();
             capture = null;
             photoEventId = null;
@@ -166,7 +176,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request != CAMERA_REQUEST || capture == null) return;
+        if (request == CALENDAR_REQUEST) {
+            if (result == RESULT_OK && intent != null && intent.getData() != null) readCalendar(intent.getData());
+            return;
+        }
+        if (request != CAMERA_REQUEST) return;
+        FocusService.setMissionCamera(null);
+        if (capture == null) return;
         File file = capture;
         String id = photoEventId;
         capture = null;
@@ -181,6 +197,43 @@ public final class MainActivity extends Activity {
             catch (Exception error) { deliverPhoto(id, null, "사진을 읽을 수 없어요. 다시 찍어 주세요."); }
             finally { file.delete(); }
         }, "turn-photo").start();
+    }
+
+    private void pickCalendar() {
+        if (FocusService.enabled() && Schedule.activeId(this) != null) return;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try { startActivityForResult(picker, CALENDAR_REQUEST); }
+        catch (android.content.ActivityNotFoundException ignored) { deliverCalendar("", "파일 앱을 열 수 없어요."); }
+    }
+
+    private void readCalendar(Uri uri) {
+        new Thread(() -> {
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new IOException();
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 2_000_000) {
+                        deliverCalendar("", "2 MB 이하의 캘린더 파일을 선택해 주세요.");
+                        return;
+                    }
+                    output.write(buffer, 0, count);
+                }
+                deliverCalendar(new String(output.toByteArray(), StandardCharsets.UTF_8), "");
+            } catch (IOException | SecurityException error) {
+                deliverCalendar("", "캘린더 파일을 읽을 수 없어요.");
+            }
+        }, "hankan-import").start();
+    }
+
+    private void deliverCalendar(String data, String error) {
+        runOnUiThread(() -> {
+            if (isDestroyed()) return;
+            try { calendarResult = new JSONObject().put("data", data).put("error", error).toString(); }
+            catch (JSONException ignored) { return; }
+            web.evaluateJavascript("window.turnReadCalendar?.()", null);
+        });
     }
 
     private static String encodePhoto(File file) throws IOException {
@@ -229,6 +282,20 @@ public final class MainActivity extends Activity {
     }
 
     public final class Bridge {
+        @JavascriptInterface public boolean focusEnabled() { return FocusService.enabled(); }
+        @JavascriptInterface public String activeGateId() {
+            String id = FocusService.enabled() ? Schedule.activeId(MainActivity.this) : null;
+            return id == null ? "" : id;
+        }
+        @JavascriptInterface public void setupFocus() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        }
+        @JavascriptInterface public void pickCalendar() { runOnUiThread(MainActivity.this::pickCalendar); }
+        @JavascriptInterface public String takeCalendarResult() {
+            String result = calendarResult;
+            calendarResult = null;
+            return result;
+        }
         @JavascriptInterface public String snapshot() { return Schedule.snapshot(MainActivity.this); }
         @JavascriptInterface public String save(String event) { return Schedule.edit(MainActivity.this, event); }
         @JavascriptInterface public String remove(String id) { return Schedule.remove(MainActivity.this, id); }
