@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f5f6f2" />
     <meta name="turn-ai-assets" content="./ai/v1/" />
-    <title>턴 · 미션 캘린더</title>
+    <title>턴 · 대화와 미션</title>
     <style>
       :root {
         color-scheme: light;
@@ -124,8 +124,7 @@
         border-radius: 50%;
         border: 1.3px solid currentColor;
       }
-      .calendar-icon,
-      .record-icon {
+      .calendar-icon {
         display: inline-grid;
         width: 16px;
         height: 16px;
@@ -136,16 +135,6 @@
         content: '';
         height: 4px;
         border-bottom: 1.5px solid currentColor;
-      }
-      .record-icon {
-        width: 14px;
-      }
-      .record-icon::before {
-        content: '';
-        width: 6px;
-        height: 5px;
-        margin: 3px auto;
-        border-block: 1.5px solid currentColor;
       }
       .sound-icon {
         display: inline-flex;
@@ -225,17 +214,6 @@
         background: var(--soft);
         color: var(--ink);
       }
-      .info-icon {
-        border: 1.4px solid currentColor;
-        border-radius: 50%;
-        width: 16px;
-        height: 16px;
-        display: grid;
-        place-items: center;
-        font:
-          700 11px/1 system-ui,
-          sans-serif;
-      }
       main.shell {
         padding-block: 17px calc(69px + env(safe-area-inset-bottom));
       }
@@ -252,7 +230,7 @@
         border-bottom: 0;
         border-radius: 16px 16px 0 0;
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(2, 1fr);
       }
       .nav button {
         min-height: 49px;
@@ -449,35 +427,6 @@
       }
       .mday[aria-pressed='true'].has-task .calendar-dot {
         background: var(--lime);
-      }
-      .photo-demo {
-        min-height: 71px;
-        padding: 9px 12px;
-        display: grid;
-        grid-template-columns: 37px minmax(0, 1fr) auto;
-        align-items: center;
-        gap: 10px;
-        background: var(--forest);
-        color: #fff;
-        border-radius: var(--radius);
-      }
-      .photo-demo .event-icon {
-        width: 37px;
-        height: 37px;
-        background: #d9fa7922;
-        color: var(--lime);
-      }
-      .photo-demo h2 {
-        font-size: 16px;
-        letter-spacing: -0.035em;
-      }
-      .photo-demo p {
-        font-size: 11px;
-        color: #e3edde;
-        overflow-wrap: anywhere;
-      }
-      .photo-demo .btn {
-        min-height: 38px;
       }
       .agenda .section-head {
         padding: 0 1px;
@@ -731,14 +680,12 @@
       .optional-fields {
         padding: 6px 0;
       }
-      .optional-fields summary,
-      .cancel-alarm summary {
+      .optional-fields summary {
         cursor: pointer;
         font-size: 12px;
         color: var(--muted);
       }
-      .optional-fields[open] summary,
-      .cancel-alarm[open] summary {
+      .optional-fields[open] summary {
         margin-bottom: 6px;
       }
       .flow {
@@ -851,13 +798,127 @@
       .photo-feedback.error {
         color: #8a3a24;
       }
-      .cancel-alarm {
-        justify-self: start;
-      }
       @media (max-width: 400px) {
         .shell {
           width: calc(100% - 24px);
         }
+      }
+      .chat-icon {
+        position: relative;
+        width: 17px;
+        height: 14px;
+        border: 1.5px solid currentColor;
+        border-radius: 5px 5px 5px 2px;
+      }
+      .chat-icon::before {
+        position: absolute;
+        content: '';
+        width: 7px;
+        left: 3.5px;
+        top: 5px;
+        border-top: 1.5px solid currentColor;
+      }
+      .chat-thread {
+        display: grid;
+        gap: 15px;
+        padding: 13px 11px 16px;
+        background: #eaf0e6;
+        border: 1px solid #dfe8dc;
+        border-radius: var(--radius);
+      }
+      .chat-date {
+        justify-self: center;
+        font-size: 11px;
+        color: #4d5c4e;
+        background: #dfe8db;
+        padding: 3px 10px;
+        border-radius: 999px;
+      }
+      .chat-item {
+        display: grid;
+        grid-template-columns: 29px minmax(0, 1fr);
+        gap: 7px;
+        scroll-margin-block: 16px 72px;
+      }
+      .chat-avatar {
+        display: grid;
+        place-items: center;
+        align-self: start;
+        width: 29px;
+        height: 29px;
+        border-radius: 9px;
+        color: var(--ink);
+        background: var(--lime);
+        font:
+          700 20px/1 system-ui,
+          sans-serif;
+      }
+      .chat-message {
+        min-width: 0;
+        max-width: 440px;
+        display: grid;
+        gap: 5px;
+      }
+      .chat-sender {
+        font-size: 11px;
+        font-weight: 750;
+        color: var(--muted);
+      }
+      .chat-bubble {
+        display: grid;
+        gap: 7px;
+        padding: 11px;
+        border: 1px solid #dfe8dc;
+        border-radius: 4px 14px 14px 14px;
+        background: var(--paper);
+        overflow-wrap: anywhere;
+      }
+      .chat-bubble-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 7px;
+      }
+      .chat-bubble h2 {
+        font-size: 15px;
+        font-weight: 820;
+        letter-spacing: -0.02em;
+      }
+      .chat-time {
+        align-self: center;
+        flex: none;
+        color: var(--muted);
+        font: 11px/1.25 var(--mono);
+      }
+      .chat-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chat-actions .btn {
+        min-height: 40px;
+        font-size: 12px;
+      }
+      .chat-reply {
+        justify-self: end;
+        padding: 5px 9px;
+        background: #d9edca;
+        border-radius: 10px 3px 10px 10px;
+        color: #354934;
+        font-size: 12px;
+      }
+      .chat-panel .camera-frame {
+        min-height: 72px;
+      }
+      .chat-panel .camera-frame video {
+        max-height: min(38dvh, 265px);
+      }
+      .chat-panel .photo-feedback:empty {
+        display: none;
+      }
+      .chat-countdown {
+        font: 650 19px/1.15 var(--mono);
+        color: var(--forest);
       }
       @media (max-width: 345px) {
         .tools,
@@ -866,10 +927,6 @@
         }
         .btn {
           padding-inline: 8px;
-        }
-        .photo-demo {
-          gap: 7px;
-          padding-inline: 9px;
         }
       }
       @media (hover: none) {
@@ -884,7 +941,7 @@
   <body>
     <header class="top">
       <div class="shell">
-        <button class="brand" data-nav="calendar" aria-label="턴 홈">
+        <button class="brand" data-nav="chat" aria-label="턴 홈">
           <span class="brand-mark" aria-hidden="true">↳</span>턴
         </button>
         <div class="top-tools">
@@ -898,19 +955,18 @@
           >
             <span class="sound-icon" aria-hidden="true"></span>
           </button>
-          <button class="top-icon" data-action="about" aria-label="사용 안내" title="사용 안내">
-            <span class="info-icon" aria-hidden="true">i</span>
+          <button class="top-icon" data-action="about" aria-label="더 보기" title="더 보기">
+            <span aria-hidden="true">···</span>
           </button>
         </div>
       </div>
     </header>
     <main class="shell" id="main"></main>
     <nav class="nav" aria-label="주 메뉴">
-      <button data-nav="calendar" aria-current="page">
-        <span class="calendar-icon" aria-hidden="true"></span>캘린더
+      <button data-nav="chat" aria-current="page">
+        <span class="chat-icon" aria-hidden="true"></span>대화
       </button>
-      <button data-nav="places"><span class="pin" aria-hidden="true"></span>장소</button>
-      <button data-nav="log"><span class="record-icon" aria-hidden="true"></span>기록</button>
+      <button data-nav="calendar"><span class="calendar-icon" aria-hidden="true"></span>캘린더</button>
     </nav>
     <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
     <div id="toast" class="toast" role="status" hidden></div>
@@ -1168,7 +1224,7 @@
       let data = loadData();
       let selectedDay = nowDate();
       let displayMonth = firstOfMonth(selectedDay);
-      let currentView = 'calendar';
+      let currentView = 'chat';
       let toastTimer;
       let dialogState;
       let toastCallback;
@@ -1216,6 +1272,9 @@
         else renderMain();
       }
       function go(view) {
+        if (dialog.open) finishDialog();
+        if (view === 'chat' && currentView === 'chat' && photoSession?.panel) return;
+        if (view !== 'chat' && photoSession) stopPhotoMission();
         currentView = view;
         window.scrollTo(0, 0);
         document.querySelectorAll('.nav button').forEach((button) => {
@@ -1253,8 +1312,123 @@
         displayMonth = firstOfMonth(selectedDay);
         showDialog('날짜 선택', '', `<div data-month-body>${monthView()}</div>`, { screen: 'month' });
       }
-      function photoDemoCard() {
-        return `<section class="photo-demo" aria-label="독서 알람 체험"><span class="event-icon">${icon('photo')}</span><div><h2>독서 알람</h2><p>펼친 책을 찍으면 알람 종료</p></div>${actionButton('체험하기', 'photo-demo', { style: 'lime tiny' })}</section>`;
+      const trialEvent = {
+        id: 'trial',
+        title: '독서 알림 체험',
+        kind: 'photo',
+        photoCondition: 'book',
+        status: 'idle',
+      };
+      const chatEventFor = (id) => (id === trialEvent.id ? trialEvent : eventFor(id));
+      let chatSelectedId;
+      let renderedChatKey;
+      function conversationEvents(now) {
+        const today = nowDate();
+        const scheduledToday = eventsOn(today).filter((event) => !event.demo);
+        const waiting = data.events.filter(
+          (event) =>
+            !event.demo &&
+            (event.status === 'active' ||
+              (event.status === 'ready' &&
+                ((event.date === today && scheduled(event.date, event.start) <= now) ||
+                  (event.snooze && isoDate.format(event.snooze) === today)))),
+        );
+        const lastDone = scheduledToday
+          .filter((event) => event.status === 'done')
+          .sort((a, b) => b.finished - a.finished)[0];
+        const upcoming = scheduledToday.find(
+          (event) =>
+            event.status === 'ready' && scheduled(event.date, event.start) > now && !event.snooze,
+        );
+        const unique = new Map(
+          [lastDone, ...waiting, upcoming, eventFor(chatSelectedId)]
+            .filter(Boolean)
+            .map((event) => [event.id, event]),
+        );
+        const events = [...unique.values()].sort(
+          (a, b) => scheduled(a.date, a.start) - scheduled(b.date, b.start),
+        );
+        if (!events.length || trialEvent.status !== 'idle' || photoSession?.event === trialEvent)
+          events.push(trialEvent);
+        return events;
+      }
+      function chatKey(events, now) {
+        return JSON.stringify([
+          nowDate(),
+          ...events.map((event) => [
+            event.id,
+            event.status,
+            event.snooze,
+            event.snooze > now,
+            event.alertedStart,
+            event.date && scheduled(event.date, event.start) <= now,
+            event.status === 'active' ? activePhase(event) : '',
+          ]),
+        ]);
+      }
+      function chatPhotoPanel(event) {
+        return `<div class="stack chat-panel" data-photo-panel>
+          <div class="camera-frame"><span data-camera-mark>${icon('photo')}</span><video autoplay muted playsinline aria-label="카메라 미리보기" hidden></video></div>
+          <p class="photo-feedback" data-photo-feedback role="status"></p>
+          <div class="chat-actions">
+            ${actionButton('카메라 열기', 'photo-next', { style: 'dark' })}
+            ${actionButton('10분 미루기', 'chat-snooze', { id: event.id })}
+            ${actionButton('닫기', 'photo-back', { style: 'link', extra: ' aria-label="카메라 닫기"' })}
+          </div>
+        </div>`;
+      }
+      function chatPrompt(event, now) {
+        if (event.status === 'idle')
+          return `<p>알림이 한 번 울리면, 펼친 책을 찍어 시작해요.</p><div class="chat-actions">${actionButton('체험하기', 'photo-demo', { style: 'dark' })}</div>`;
+        if (event.status === 'done') {
+          if (event === trialEvent)
+            return `<p class="photo-status">펼친 책을 확인했어요.</p><div class="chat-actions">${actionButton('다시 체험', 'photo-demo')}</div>`;
+          return `<p>${esc(event.summary || '일정을 마쳤어요.')}</p>`;
+        }
+        if (event.status === 'active') {
+          const phase = activePhase(event);
+          const target = phase === 'first' ? event.firstUntil : event.until;
+          return `<p>${event.method === 'AI 사진 확인' ? '사진을 확인했어요. ' : ''}${phase === 'first' ? esc(event.alternate || firstAction(event)) : phase === 'wrap' ? '마무리할 시간이에요.' : `${koreanTime.format(event.until)}까지 집중해요.`}</p>
+          ${phase === 'wrap' ? '' : `<span class="chat-countdown" data-chat-clock="${target}">${remaining(target)}</span>`}
+          <div class="chat-actions">${actionButton('마무리 미션', 'end', { id: event.id, style: 'light' })}</div>`;
+        }
+        const photo = event.kind === 'photo';
+        const place = placeFor(event.placeId);
+        const instruction = photo
+          ? photoRule(event).instruction
+          : place
+            ? `${place.name}에서 미션을 시작해요.`
+            : firstAction(event);
+        const snoozeNote = event.snooze
+          ? `<p class="schedule-note">${event.snooze > now ? `${koreanTime.format(event.snooze)}에 이 대화에서 다시 안내할게요.` : '다시 시작할 시간이에요.'}</p>`
+          : '';
+        return `${snoozeNote}<p>${esc(instruction)}</p>${photoSession?.event === event ? chatPhotoPanel(event) : `<div class="chat-actions">${actionButton(photo ? '사진 찍기' : '시작 미션', photo ? 'chat-photo' : 'flow', { id: event.id, style: 'dark' })}${actionButton('10분 미루기', 'chat-snooze', { id: event.id })}</div>`}`;
+      }
+      function renderChat() {
+        const now = Date.now();
+        const events = conversationEvents(now);
+        renderedChatKey = chatKey(events, now);
+        main.innerHTML = `<div class="page-head"><h1>대화</h1></div><section class="chat-thread" aria-label="턴과의 대화">
+          <p class="chat-date">${humanDay(nowDate())}</p>
+          ${events
+            .map(
+              (
+                event,
+              ) => `<article class="chat-item" data-chat-event="${esc(event.id)}"><span class="chat-avatar" aria-hidden="true">↳</span><div class="chat-message">
+            <p class="chat-sender">턴</p>
+            ${event.snooze && event.status === 'ready' ? '<p class="chat-reply">10분 뒤에 할게요</p>' : ''}
+            <div class="chat-bubble"><div class="chat-bubble-head"><h2>${esc(event.title)}</h2>${event.start ? `<time class="chat-time">${esc(event.start)}</time>` : ''}</div>
+            ${chatPrompt(event, now)}</div>
+          </div></article>`,
+            )
+            .join('')}
+        </section>`;
+      }
+      function revealChatEvent(event) {
+        const message = [...main.querySelectorAll('[data-chat-event]')].find(
+          (node) => node.dataset.chatEvent === event.id,
+        );
+        message?.scrollIntoView({ block: 'nearest' });
       }
       function statusLabel(event, featured = false) {
         if (event.status === 'done') return ['완료', 'done'];
@@ -1275,7 +1449,7 @@
           events.find((event) => event.status === 'ready' && !(event.snooze > Date.now()));
         const today = selectedDay === nowDate();
         main.innerHTML = `<div class="page-head"><div><p class="date-line">${today ? '오늘 · ' : ''}${dayNames[weekday(selectedDay)]}요일</p><h1>${Number(selectedDay.slice(5, 7))}월 ${dayNum(selectedDay)}일</h1></div><div class="tools">${today ? '' : actionButton('오늘', 'today', { style: 'light tiny' })}${actionButton('<span aria-hidden="true">＋</span> 일정', 'add-event', { style: 'dark tiny', extra: ' aria-label="일정 추가"' })}</div></div>
-        <div class="calendar-page">${weekView()}${today ? photoDemoCard() : ''}<section class="agenda" aria-label="일정 목록"><div class="section-head"><h2>일정</h2></div><div class="event-list">${events.map((event) => eventRow(event, focus?.id)).join('') || '<div class="empty">등록된 일정이 없어요.</div>'}</div></section></div>`;
+        <div class="calendar-page">${weekView()}<section class="agenda" aria-label="일정 목록"><div class="section-head"><h2>일정</h2></div><div class="event-list">${events.map((event) => eventRow(event, focus?.id)).join('') || '<div class="empty">등록된 일정이 없어요.</div>'}</div></section></div>`;
       }
       function renderPlaces() {
         main.innerHTML = `<div class="page-head"><div><h1>내 장소</h1></div>${actionButton('＋ 장소 추가', 'edit-place', { style: 'dark' })}</div><div class="other-grid">${data.places.map((place) => `<article class="surface place-card"><div class="place-icon ${place.kind}">${icon(place.kind)}</div><div><h2>${esc(place.name)}</h2><p>${kinds[place.kind]}${place.demo ? ' · 예시 장소' : ''}</p></div>${actionButton('장소 설정', 'edit-place', { id: place.id, style: 'light tiny' })}</article>`).join('') || '<p class="empty">등록된 장소가 없어요.</p>'}</div>`;
@@ -1287,17 +1461,15 @@
         main.innerHTML = `<div class="page-head"><div><h1>활동 기록</h1></div></div>${entries.length ? `<div class="surface log-card">${entries.map((event) => `<article class="log-row"><time datetime="${event.date}">${event.date.slice(5)}<br>${event.started ? koreanTime.format(event.started) : ''}${event.finished ? `–${koreanTime.format(event.finished)}` : ''}</time><div><h2>${esc(event.title)}</h2><p>${esc(event.method || '')}${event.summary ? ` · ${esc(event.summary)}` : ''}</p></div><span class="pill ${event.status === 'done' ? 'done' : 'active'}">${event.status === 'done' ? '완료' : '진행 중'}</span></article>`).join('')}</div>` : '<p class="empty">첫 미션을 시작하면 여기에 기록돼요.</p>'}`;
       }
       function renderMain() {
+        if (currentView === 'chat') renderChat();
         if (currentView === 'calendar') renderCalendar();
         if (currentView === 'places') renderPlaces();
         if (currentView === 'log') renderLog();
       }
       function showDialog(title, subtitle, content, state = {}) {
+        if (photoSession) closeChatCamera();
         dialogState = state;
-        const closeButton =
-          state.screen === 'photo'
-            ? ''
-            : '<button type="button" class="small" data-action="close" aria-label="닫기">×</button>';
-        dialog.innerHTML = `<div class="dialog-inner"><div class="dialog-head"><div><h2 id="dialog-title">${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>${closeButton}</div>${content}</div>`;
+        dialog.innerHTML = `<div class="dialog-inner"><div class="dialog-head"><div><h2 id="dialog-title">${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div><button type="button" class="small" data-action="close" aria-label="닫기">×</button></div>${content}</div>`;
         if (!dialog.open) dialog.showModal();
         else dialog.querySelector('button').focus();
       }
@@ -1321,9 +1493,9 @@
       const feedbackMarkup = '<p class="feedback" data-feedback role="status" hidden></p>';
       function openAbout() {
         showDialog(
-          '사용 안내',
+          '더 보기',
           '',
-          `<div class="stack"><p>알람은 이 페이지를 열어둔 동안 동작해요. 예약 알람 소리는 상단의 스피커를 눌러 켜세요.</p><p>사진은 브라우저에서 판정하며 저장하거나 전송하지 않아요. 첫 사용에는 인터넷과 카메라 권한이 필요해요.</p>${storageAvailable ? '' : '<p class="schedule-note">브라우저 설정으로 일정 저장이 제한돼요.</p>'}${actionButton('확인', 'close', { style: 'dark' })}</div>`,
+          `<div class="stack"><div class="actions">${actionButton('내 장소', '', { extra: ' data-nav="places"' })}${actionButton('활동 기록', '', { extra: ' data-nav="log"' })}</div><p>페이지를 열어둔 동안 일정마다 소리를 한 번만 내요. 상단 스피커에서 소리를 켤 수 있어요.</p><p>사진은 기기에서 확인해요. 첫 실행에는 인터넷과 카메라 권한이 필요해요.</p>${storageAvailable ? '' : '<p class="schedule-note">브라우저 설정으로 일정 저장이 제한돼요.</p>'}${actionButton('확인', 'close', { style: 'dark' })}</div>`,
         );
       }
       function eventSummary(event) {
@@ -1337,7 +1509,7 @@
         showDialog(
           event.title,
           `${humanDay(event.date)} · ${event.start}–${event.end} · ${status}`,
-          `<div class="stack">${eventSummary(event)}<div class="dialog-actions">${event.status === 'ready' ? actionButton('일정 수정', 'edit-event', { id, style: 'light push' }) : ''}${event.status === 'done' ? actionButton('닫기', 'close', { style: 'dark' }) : actionButton(event.status === 'active' ? '진행 화면 열기' : event.kind === 'photo' ? '지금 알람 울리기' : '시작 미션 열기', 'flow', { id, style: 'dark' })}</div></div>`,
+          `<div class="stack">${eventSummary(event)}<div class="dialog-actions">${event.status === 'ready' ? actionButton('일정 수정', 'edit-event', { id, style: 'light push' }) : ''}${event.status === 'done' ? actionButton('닫기', 'close', { style: 'dark' }) : actionButton(event.status === 'active' ? '진행 화면 열기' : event.kind === 'photo' ? '대화에서 촬영' : '시작 미션 열기', 'flow', { id, style: 'dark' })}</div></div>`,
           { id },
         );
       }
@@ -1444,7 +1616,7 @@
             demo: false,
           });
         else data.events.push({ ...values, id: uid(), status: 'ready', demo: false });
-        if (values.kind === 'photo' && soundChoice === undefined)
+        if (soundChoice === undefined)
           enableSound().then((enabled) => {
             soundChoice = enabled || undefined;
           });
@@ -1581,8 +1753,7 @@
       let visionReady = false;
       let audioContext;
       let soundChoice;
-      let alarmTimer;
-      const alarmTones = new Set();
+      let activeTone;
       const soundControl = document.querySelector('#sound-control');
       const unrelatedScenes = [
         'an empty table',
@@ -1698,125 +1869,101 @@
           return false;
         }
       }
-      function ringAlarm() {
-        if (alarmTimer || !photoSession || !soundChoice || audioContext?.state !== 'running') return;
-        function chime() {
-          const onset = audioContext.currentTime;
-          [640, 810].forEach((frequency, index) => {
-            const tone = audioContext.createOscillator();
-            const gain = audioContext.createGain();
-            const start = onset + index * 0.21;
-            tone.frequency.value = frequency;
-            gain.gain.setValueAtTime(0, start);
-            gain.gain.linearRampToValueAtTime(0.1, start + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
-            tone.connect(gain).connect(audioContext.destination);
-            alarmTones.add(tone);
-            tone.onended = () => {
-              alarmTones.delete(tone);
-              tone.disconnect();
-              gain.disconnect();
-            };
-            tone.start(start);
-            tone.stop(start + 0.19);
-          });
-        }
-        chime();
-        alarmTimer = setInterval(chime, 1400);
+      function playAlert() {
+        if (activeTone || !soundChoice || audioContext?.state !== 'running') return;
+        const start = audioContext.currentTime;
+        const tone = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        tone.frequency.value = 740;
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.1, start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.36);
+        tone.connect(gain).connect(audioContext.destination);
+        activeTone = tone;
+        tone.onended = () => {
+          if (activeTone === tone) activeTone = null;
+          tone.disconnect();
+          gain.disconnect();
+        };
+        tone.start(start);
+        tone.stop(start + 0.37);
       }
-      function silenceAlarm() {
-        clearInterval(alarmTimer);
-        alarmTimer = null;
-        alarmTones.forEach((tone) => tone.stop());
+      function silenceAlert() {
+        activeTone?.stop();
+        activeTone = null;
       }
       async function toggleSound() {
         if (soundChoice) {
           soundChoice = false;
-          silenceAlarm();
+          silenceAlert();
           soundControl.setAttribute('aria-pressed', 'false');
-          announce('알람 소리를 껐어요.');
+          announce('알림 소리를 껐어요.');
           return;
         }
         soundChoice = await enableSound();
         announce(
           soundChoice
-            ? '이 페이지에서 알람 소리를 켰어요.'
-            : '브라우저에서 알람 소리를 재생할 수 없어요.',
+            ? '일정마다 알림 소리가 한 번 울려요.'
+            : '브라우저에서 알림 소리를 재생할 수 없어요.',
         );
       }
       function showPhotoFeedback(session, message, error = false) {
         if (session !== photoSession) return;
-        const output = dialog.querySelector('[data-photo-feedback]');
+        const output = session.panel.querySelector('[data-photo-feedback]');
         output.textContent = message;
         output.classList.toggle('error', error);
       }
-      function openPhotoMission(event, { trial = false, scheduledAlarm = false } = {}) {
-        if (photoSession) return;
-        const rule = photoRule(event);
-        const session = { event, trial, rule, stream: null, busy: false };
+      function openPhotoMission(event) {
+        if (!event || event.status !== 'ready' || event.kind !== 'photo') return;
+        if (photoSession?.event === event) return;
+        if (photoSession) stopPhotoMission();
+        if (event !== trialEvent) chatSelectedId = event.id;
+        const session = { event, rule: photoRule(event), stream: null, busy: false, panel: null };
         photoSession = session;
-        showDialog(
-          trial ? '독서 알람' : event.title,
-          '',
-          `<div class="stack photo-panel">
-          <p class="photo-status" data-alarm-status>사진 확인 대기</p>
-          <p>${esc(rule.instruction)}</p>
-          <div class="camera-frame"><span data-camera-mark>${icon('photo')}</span><video autoplay muted playsinline aria-label="카메라 미리보기" hidden></video></div>
-          ${actionButton('카메라 열기', 'photo-next', { style: 'dark' })}
-          <p class="photo-feedback" data-photo-feedback role="status"></p>
-          <details class="cancel-alarm"><summary>알람 취소</summary>${actionButton('이번 알람 취소', 'photo-cancel', { style: 'light tiny' })}</details>
-        </div>`,
-          { id: event.id, screen: 'photo' },
-        );
-        const renderSoundStatus = () => {
-          if (session !== photoSession) return;
-          ringAlarm();
-          dialog.querySelector('[data-alarm-status]').textContent = alarmTimer
-            ? '알람 울리는 중'
-            : '알람 활성 · 소리 꺼짐';
-        };
-        if (!scheduledAlarm && soundChoice !== false) {
-          enableSound().then((enabled) => {
-            soundChoice = enabled || undefined;
-            renderSoundStatus();
-          });
-        } else renderSoundStatus();
+        go('chat');
+        session.panel = main.querySelector('[data-photo-panel]');
+        revealChatEvent(event);
         if (!visionReady) {
           showPhotoFeedback(session, '첫 실행 · AI 파일을 받는 중이에요.');
           ensureVision()
             .then(() => {
               if (
-                !session.busy &&
                 session === photoSession &&
-                !dialog.querySelector('[data-photo-feedback]').classList.contains('error')
+                !session.busy &&
+                !session.panel.querySelector('[data-photo-feedback]').classList.contains('error')
               )
                 showPhotoFeedback(session, '');
             })
             .catch(() => {
               if (!session.busy)
-                showPhotoFeedback(
-                  session,
-                  'AI 준비에 실패했어요. 연결 확인 후 촬영하면 다시 시도해요.',
-                  true,
-                );
+                showPhotoFeedback(session, 'AI 준비에 실패했어요. 연결 확인 후 다시 찍어주세요.', true);
             });
         }
+        photoNext(session.panel.querySelector('[data-action="photo-next"]'));
       }
       function stopPhotoMission() {
         const session = photoSession;
         photoSession = null;
         session?.stream?.getTracks().forEach((track) => track.stop());
-        const video = dialog.querySelector('video');
+        const video = session?.panel?.querySelector('video');
         if (video) video.srcObject = null;
-        silenceAlarm();
       }
-      function cancelPhotoMission() {
+      function closeChatCamera() {
+        const event = photoSession?.event;
         stopPhotoMission();
-        finishDialog();
-        announce('이번 알람을 취소했어요.');
+        renderMain();
+        if (event) revealChatEvent(event);
       }
       function trialPhotoMission() {
-        openPhotoMission({ id: 'trial', photoCondition: 'book' }, { trial: true });
+        Object.assign(trialEvent, { status: 'ready', snooze: 0 });
+        go('chat');
+        revealChatEvent(trialEvent);
+        if (soundChoice === false) return;
+        enableSound().then((enabled) => {
+          if (!enabled || soundChoice === false) return;
+          soundChoice = true;
+          playAlert();
+        });
       }
       async function openCamera(session, video) {
         if (!navigator.mediaDevices?.getUserMedia)
@@ -1843,7 +1990,7 @@
           return false;
         }
         session.stream = stream;
-        const cameraMark = dialog.querySelector('[data-camera-mark]');
+        const cameraMark = session.panel.querySelector('[data-camera-mark]');
         video.srcObject = stream;
         video.muted = true;
         video.hidden = false;
@@ -1888,7 +2035,7 @@
       async function photoNext(button) {
         const session = photoSession;
         if (!session || session.busy) return;
-        const video = dialog.querySelector('video');
+        const video = session.panel.querySelector('video');
         session.busy = true;
         button.disabled = true;
         try {
@@ -1918,18 +2065,16 @@
             return;
           }
           stopPhotoMission();
-          if (session.trial) {
-            showDialog(
-              '알람이 꺼졌어요',
-              '',
-              `<div class="stack"><p class="photo-status">펼친 책 확인 완료</p>${actionButton('확인', 'close', { style: 'dark' })}</div>`,
-            );
+          if (session.event === trialEvent) {
+            Object.assign(trialEvent, { status: 'done', snooze: 0 });
+            renderMain();
+            revealChatEvent(trialEvent);
           } else startEvent(session.event, 'AI 사진 확인');
         } catch (error) {
           showPhotoFeedback(
             session,
             session.stream?.active
-              ? '사진을 확인하지 못했어요. 인터넷 연결과 카메라 화면을 확인하고 다시 찍어주세요.'
+              ? '사진을 확인하지 못했어요. 연결과 카메라 화면을 확인하고 다시 찍어주세요.'
               : error.message,
             true,
           );
@@ -1987,8 +2132,15 @@
         });
         event.firstUntil = Math.min(event.firstUntil, event.until);
         save();
-        renderMain();
-        openActive(event);
+        if (currentView === 'chat') {
+          chatSelectedId = event.id;
+          if (dialog.open) finishDialog();
+          renderMain();
+          revealChatEvent(event);
+        } else {
+          renderMain();
+          openActive(event);
+        }
       }
       function remaining(end) {
         const total = Math.max(0, Math.ceil((end - Date.now()) / 1000));
@@ -2034,6 +2186,11 @@
         Object.assign(event, { status: 'done', finished: Date.now(), summary });
         save();
         renderMain();
+        if (currentView === 'chat') {
+          finishDialog();
+          revealChatEvent(event);
+          return;
+        }
         showDialog(
           '일정을 마쳤어요',
           event.title,
@@ -2041,12 +2198,15 @@
         );
       }
       function snoozeEvent(event) {
-        if (event.status !== 'ready') return;
+        if (!event || event.status !== 'ready') return;
         event.snooze = Date.now() + 10 * 60000;
-        save();
-        finishDialog();
-        renderMain();
-        announce(`이 페이지가 열려 있으면 ${koreanTime.format(event.snooze)}에 다시 안내해요.`);
+        if (photoSession) stopPhotoMission();
+        if (event !== trialEvent) {
+          chatSelectedId = event.id;
+          save();
+        }
+        go('chat');
+        revealChatEvent(event);
       }
       async function gpsAction(button, event, action) {
         const state = dialogState;
@@ -2128,7 +2288,9 @@
         'open-month': openMonth,
         'photo-demo': trialPhotoMission,
         'photo-next': photoNext,
-        'photo-cancel': cancelPhotoMission,
+        'chat-photo': (_, id) => openPhotoMission(chatEventFor(id)),
+        'chat-snooze': (_, id) => snoozeEvent(chatEventFor(id)),
+        'photo-back': closeChatCamera,
         close: finishDialog,
         'close-log': () => {
           finishDialog();
@@ -2190,19 +2352,47 @@
           change.target.dataset.value = change.target.value;
         if (form.dataset.form === 'place' && name === 'kind') refreshPlaceFields(form);
       });
-      dialog.addEventListener('cancel', (event) => {
-        if (photoSession) {
-          event.preventDefault();
-          return;
-        }
+      dialog.addEventListener('cancel', () => {
         dialogState = null;
       });
       window.addEventListener('pagehide', () => {
-        if (photoSession) {
-          stopPhotoMission();
-          finishDialog();
-        }
+        stopPhotoMission();
+        silenceAlert();
       });
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) renderMain();
+      });
+      function notifyStarts(now) {
+        if (document.hidden) return;
+        const todays = data.events.filter(
+          (event) =>
+            !event.demo && event.status === 'ready' && !event.snooze && event.date === nowDate(),
+        );
+        const due = todays.filter((event) => {
+          const time = scheduled(event.date, event.start);
+          return now >= time && now < time + 10 * 60000 && event.alertedStart !== time;
+        });
+        if (!due.length) return;
+        due.forEach((event) => {
+          event.alertedStart = scheduled(event.date, event.start);
+        });
+        save();
+        playAlert();
+        if (currentView !== 'chat') {
+          const event = due[0];
+          announce(
+            due.length === 1
+              ? `‘${event.title}’ 시작 시간이에요.`
+              : `${due.length}개 일정의 시작 시간이에요.`,
+            '대화 보기',
+            () => {
+              chatSelectedId = event.id;
+              go('chat');
+              revealChatEvent(event);
+            },
+          );
+        }
+      }
       function tick() {
         const now = Date.now();
         if (dialog.open && dialogState?.screen === 'active') {
@@ -2210,31 +2400,22 @@
           if (activePhase(event) !== dialogState.phase) openActive(event);
           else dialog.querySelector('[data-clock]').textContent = remaining(dialogState.end);
         }
-        if (dialog.open || !toast.hidden) return;
-        for (const event of data.events) {
-          if (
-            !event.demo &&
-            event.status === 'active' &&
-            now >= event.until &&
-            !reminded.has(`end-${event.id}`)
-          ) {
-            reminded.add(`end-${event.id}`);
-            return announce(`‘${event.title}’ 마무리 시간이에요.`, '종료 미션', () => openEnd(event));
-          }
-          if (event.status !== 'ready' || (event.date !== nowDate() && !event.snooze)) continue;
-          const due = event.snooze || scheduled(event.date, event.start);
-          const key = `start-${event.id}-${due}`;
-          if (
-            (!event.demo || event.snooze) &&
-            now >= due &&
-            now < due + 10 * 60000 &&
-            !reminded.has(key)
-          ) {
-            reminded.add(key);
-            if (currentView === 'calendar') renderMain();
-            if (event.kind === 'photo') return openPhotoMission(event, { scheduledAlarm: true });
-            return announce(`‘${event.title}’ 시작 시간이에요.`, '시작 미션', () => openFlow(event));
-          }
+        notifyStarts(now);
+        if (!dialog.open && currentView === 'chat' && !photoSession) {
+          if (chatKey(conversationEvents(now), now) !== renderedChatKey) renderChat();
+          else
+            main.querySelectorAll('[data-chat-clock]').forEach((node) => {
+              node.textContent = remaining(Number(node.dataset.chatClock));
+            });
+        }
+        if (dialog.open || !toast.hidden || currentView === 'chat') return;
+        const finished = data.events.find(
+          (event) =>
+            !event.demo && event.status === 'active' && now >= event.until && !reminded.has(event.id),
+        );
+        if (finished) {
+          reminded.add(finished.id);
+          announce(`‘${finished.title}’ 마무리 시간이에요.`, '종료 미션', () => openEnd(finished));
         }
       }
       renderMain();
