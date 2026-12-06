@@ -6,7 +6,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.4.1/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.5.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -112,7 +112,7 @@ if (!android) {
 const minute = 60_000;
 const quarter = 15 * minute;
 const defaultDuration = 45 * minute;
-const hourHeight = 59;
+const hourHeight = 64;
 const modes = { day: "일간", week: "주간", month: "월간" };
 const getEnd = (event) => event.endsAt || event.startsAt + defaultDuration;
 const addDays = (key, days) => {
@@ -140,12 +140,26 @@ const iconPaths = {
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   close: "M6 6l12 12M18 6L6 18",
+  settings: "M4 7h16M4 17h16M8 4v6M16 14v6",
+  book: "M12 6v14M3 5c3-1 6-.7 9 1 3-1.7 6-2 9-1v13c-3-1-6-.7-9 1-3-1.7-6-2-9-1V5Z",
+  mat: "M3 12h3l3-7 4 14 3-7h5",
+  notebook:
+    "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8M8 12h8M8 16h5",
+  check: "m5 12 4 4L19 6",
+  clock: "M12 8v4l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  calendar:
+    "M6 3v4m12-4v4M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
   camera: "M3 8h4l2-3h6l2 3h4v11H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   lock: "M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3",
   import: "M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5",
 };
 const icon = (name) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === "more" ? 3.2 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"/></svg>`;
+const missionIcon = (preset) =>
+  icon(Object.hasOwn(presets, preset) ? preset : "camera");
+const presetClass = (preset) =>
+  Object.hasOwn(presets, preset) ? preset : "custom";
 const iconButton = (name, action, label, cls = "") =>
   `<button type="button" class="icon ${cls}" data-action="${action}" aria-label="${label}">${icon(name)}</button>`;
 const backButton = iconButton("previous", "back", "캘린더로 돌아가기");
@@ -159,7 +173,7 @@ const calendarMode = () => {
   }
 };
 let mode = calendarMode();
-if (!Object.hasOwn(modes, mode)) mode = "week";
+if (!Object.hasOwn(modes, mode)) mode = "day";
 let events = [];
 let selected = today();
 let screen = "calendar";
@@ -240,10 +254,41 @@ function eventsOn(day) {
 function heading() {
   const date = atDay(selected);
   if (mode === "day") return `${date.getMonth() + 1}월 ${date.getDate()}일`;
-  if (mode === "month")
-    return `${date.getFullYear()}년 ${date.getMonth() + 1}월`;
+  if (mode === "month") return `${date.getMonth() + 1}월`;
   const [from, , , , , , to] = visibleWeek(selected);
   return `${monthDay(from)} – ${monthDay(to)}`;
+}
+function periodSubtitle() {
+  const date = atDay(selected);
+  return mode === "day"
+    ? `${dayNames[date.getDay()]}요일`
+    : `${date.getFullYear()}년`;
+}
+function dayButton(day) {
+  const marks = eventsOn(day)
+    .slice(0, 3)
+    .map((row) => `<i class="${presetClass(row.preset)}"></i>`)
+    .join("");
+  return `<button type="button" class="${dateClass(day)}" data-action="select-day" data-id="${day}"
+    aria-pressed="${day === selected}"${day === today() ? ' aria-current="date"' : ""}
+    aria-label="${dayLabel(day)}"><span class="weekday">${dayNames[weekday(day)]}</span>
+    <b>${atDay(day).getDate()}</b><span class="dots" aria-hidden="true">${marks}</span></button>`;
+}
+function nextSchedule() {
+  const now = Date.now();
+  const rows = eventsOn(selected);
+  const next = rows
+    .filter((row) => !row.done && getEnd(row) > now)
+    .sort((a, b) => a.dueAt - b.dueAt)[0];
+  if (!next && rows.length) return "";
+  if (!next)
+    return `<div class="day-summary empty-summary">
+    <span class="tone-icon">${icon("calendar")}</span><p>예정된 일정이 없어요</p></div>`;
+  return `<button type="button" class="day-summary ${presetClass(next.preset)}" data-action="open" data-id="${esc(next.id)}"
+    aria-label="다음 일정 ${esc(next.title)}, ${localTime(next.dueAt)}">
+    <span class="tone-icon">${missionIcon(next.preset)}</span><span class="next-title">
+    <small>${next.dueAt <= now ? "진행 중" : "다음 일정"}</small><strong>${esc(next.title)}</strong></span>
+    <time>${localTime(next.dueAt)}</time><span class="next-chevron">${icon("next")}</span></button>`;
 }
 function blockMarkup(day) {
   const rows = eventsOn(day);
@@ -285,21 +330,23 @@ function blockMarkup(day) {
         grip && end === getEnd(row) && height >= 24
           ? '<span class="resize" data-drag="end" title="끝 시각 조정" aria-hidden="true"></span>'
           : "";
-      return `<div class="block ${esc(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}"
+      const insetIcon =
+        mode === "day" && height >= 34
+          ? `<span class="block-icon">${row.done ? icon("check") : missionIcon(row.preset)}</span>`
+          : "";
+      return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}"
       style="--top:${top}px;--height:${height}px;--left:${(100 * lane) / count}%;--width:${100 / count}%">
       <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}">
-      <strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" ? `–${localTime(end)}` : ""}</small></button>${grip}${resize}</div>`;
+      ${insetIcon}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" ? `–${localTime(end)}` : ""}</small></span></button>${grip}${resize}</div>`;
     })
     .join("");
 }
 function timeGrid() {
   const days = mode === "day" ? [selected] : visibleWeek(selected);
-  const heads = days
-    .map(
-      (day) =>
-        `<button type="button" class="${dateClass(day)}" data-action="select-day" data-id="${day}" aria-label="${dayLabel(day)}"><span>${dayNames[weekday(day)]}</span><b>${atDay(day).getDate()}</b></button>`,
-    )
-    .join("");
+  const heads =
+    mode === "week"
+      ? `<div class="time-days"><span></span>${days.map(dayButton).join("")}</div>`
+      : "";
   const columns = days
     .map((day) => {
       const now =
@@ -314,7 +361,7 @@ function timeGrid() {
     (_, hour) => `<span>${pad(hour)}:00</span>`,
   ).join("");
   return `<section class="timeline ${mode}" style="--cols:${days.length};--hour:${hourHeight}px" aria-label="${modes[mode]} 시간표">
-    <div class="time-days"><span></span>${heads}</div>
+    ${heads}
     <div class="time-scroll"><div class="time-body"><div class="hours">${times}</div>${columns}</div></div>
   </section>`;
 }
@@ -327,7 +374,7 @@ function monthGrid() {
   const cells = Array.from({ length: count }, (_, index) => {
     const day = addDays(first, index);
     const rows = eventsOn(day);
-    return `<button type="button" class="${dateClass(day)}${day.slice(0, 7) !== selected.slice(0, 7) ? " outside" : ""}" data-action="select-day" data-id="${day}" aria-label="${dayLabel(day)} 일정 ${rows.length}개"><b>${atDay(day).getDate()}</b>
+    return `<button type="button" class="${dateClass(day)}${day.slice(0, 7) !== selected.slice(0, 7) ? " outside" : ""}" data-action="select-day" data-id="${day}" aria-pressed="${day === selected}" aria-label="${dayLabel(day)} 일정 ${rows.length}개"><b>${atDay(day).getDate()}</b>
       <span class="dots">${rows
         .slice(0, 3)
         .map((row) => `<i class="${esc(row.preset)}"></i>`)
@@ -336,7 +383,7 @@ function monthGrid() {
   const rows = eventsOn(selected)
     .map(
       (event) =>
-        `<button type="button" class="agenda-item" data-action="open" data-id="${esc(event.id)}"><span class="agenda-dot ${esc(event.preset)}"></span><time>${localTime(event.startsAt)}</time><strong>${esc(event.title)}</strong>${event.done ? "<small>완료</small>" : ""}</button>`,
+        `<button type="button" class="agenda-item" data-action="open" data-id="${esc(event.id)}"><span class="tone-icon ${presetClass(event.preset)}">${event.done ? icon("check") : missionIcon(event.preset)}</span><strong>${esc(event.title)}</strong><time>${localTime(event.startsAt)}</time>${event.done ? "<small>완료</small>" : ""}</button>`,
     )
     .join("");
   return `<div class="month-scroll"><section class="month-grid" aria-label="월간 달력"><div class="month-weekdays">${["월", "화", "수", "목", "금", "토", "일"].map((name) => `<span>${name}</span>`).join("")}</div><div class="month-cells">${cells}</div></section>
@@ -346,8 +393,7 @@ function focusAvailable() {
   return android?.focusAvailable?.() ?? Boolean(android?.focusEnabled);
 }
 function permissionsBanner() {
-  if (!android)
-    return `<a class="install" href="${download}" aria-label="갤럭시용 한칸 테스트 앱 설치">${icon("import")}<span>갤럭시 테스트 앱 받기</span></a>`;
+  if (!android) return "";
   if (!android.exactAllowed() || !android.notificationsAllowed())
     return button("알림 권한 설정", "permissions", "permission");
   if (focusAvailable() && !android.focusEnabled?.())
@@ -362,11 +408,19 @@ function renderCalendar(keepScroll = false) {
         `<button type="button" data-action="mode" data-id="${id}" aria-pressed="${id === mode}">${label}</button>`,
     )
     .join("");
+  app.dataset.screen = "calendar";
   app.innerHTML = `<header class="top"><span class="brand"><img src="hankan.svg" alt="">한칸</span>
-    <div class="top-actions">${button("오늘", "today", "today")}${iconButton("more", "settings", "설정 및 가져오기")}${iconButton("plus", "add", "새 일정", "add")}</div></header>
+    <div class="top-actions">${button("오늘", "today", "today")}
+    ${android ? "" : `<a class="icon top-download" href="${download}" aria-label="갤럭시용 한칸 테스트 앱 설치">${icon("import")}</a>`}
+    ${iconButton("settings", "settings", "설정 및 가져오기")}</div></header>
     <div id="permissions">${permissionsBanner()}</div>
-    <section class="cal-controls" aria-label="캘린더 보기"><div class="period">${iconButton("previous", "previous", "이전 기간")}<h1>${heading()}</h1>${iconButton("next", "next", "다음 기간")}</div><div class="view-switch" aria-label="보기 전환">${segment}</div></section>
-    ${mode === "month" ? monthGrid() : timeGrid()}`;
+    <section class="cal-controls" aria-label="캘린더 보기">
+      <div class="period"><div><p class="period-note">${periodSubtitle()}</p><h1>${heading()}</h1></div>
+      <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}${iconButton("next", "next", "다음 기간")}</div></div>
+      <div class="view-switch" aria-label="보기 전환">${segment}</div></section>
+    ${mode === "day" ? `<div class="day-strip" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>${nextSchedule()}` : ""}
+    ${mode === "month" ? monthGrid() : timeGrid()}
+    <div class="calendar-action"><button class="button primary add-schedule" type="button" data-action="add" aria-label="새 일정">${icon("plus")}<span>일정 추가</span></button></div>`;
   const scroller = app.querySelector(".time-scroll");
   if (scroller) {
     const ordered = (
@@ -377,7 +431,8 @@ function renderCalendar(keepScroll = false) {
       .map((row) => minuteOfDay(row.startsAt))
       .sort((a, b) => a - b);
     const defaultStart =
-      ordered[0] ?? (selected === today() ? minuteOfDay(Date.now()) : 540);
+      ordered[0] ??
+      (selected === today() ? Math.max(540, minuteOfDay(Date.now())) : 540);
     scroller.scrollTop =
       keepScroll && savedScroll != null
         ? savedScroll
@@ -403,7 +458,8 @@ function movePeriod(amount) {
 }
 function showPage(title, body, name) {
   screen = name;
-  app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1></header>${body}`;
+  app.dataset.screen = name;
+  app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1></header><div class="page-content">${body}</div>`;
 }
 function snoozeUsage() {
   if (android?.snoozeUsage) return JSON.parse(android.snoozeUsage());
@@ -432,7 +488,7 @@ function settingsPage() {
     : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 테스트 앱 받기</a></section>`;
   showPage(
     "설정",
-    `${quantity}${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
+    `${cloud}${quantity}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
     "settings",
   );
 }
@@ -711,6 +767,7 @@ function editForm(event, override) {
       <label>종료<select name="end">${timeOptions(localTime(end))}</select></label></div>
     <label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
     <label>사진 조건<select name="preset">${presetOptions(preset)}</select></label>
+    <p class="preset-guide ${presetClass(preset)}" data-preset-guide${preset === "custom" ? " hidden" : ""}><span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span></p>
     <div class="custom-fields" data-custom${preset === "custom" ? "" : " hidden"}><label>촬영 안내<input name="instruction" maxlength="160" placeholder="예: 물컵을 찍어 주세요" value="${esc(event?.instruction)}"></label><label>AI가 확인할 장면 (영어)<textarea name="question" maxlength="240" placeholder="A glass filled with water">${esc(event?.question)}</textarea></label></div>
     <footer class="form-actions">${event ? button("삭제", "remove", "text danger") : ""}<button class="button primary" type="submit">저장</button></footer>
     </form>`,
@@ -815,13 +872,20 @@ function renderMission() {
     : `<div class="mission-actions">
     <button type="button" class="button primary" data-action="photo"${busy || pending ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
     <button type="button" class="button secondary" data-action="snooze"${canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
+  app.dataset.screen = "mission";
   app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${edit}</header>
-    <section class="mission ${locked ? "active" : ""}" aria-label="사진 미션">
-      <div class="mission-inner">${locked ? `<div class="lock-symbol">${icon("lock")}</div>` : ""}
-      <div class="mission-time">${localTime(event.startsAt)} – ${localTime(getEnd(event))}</div>
-      <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진 미션을 완료했어요." : esc(event.instruction)}</p>
-      ${photoPreview ? `<img class="photo-preview" alt="촬영한 사진" src="${esc(photoPreview)}">` : ""}
-      <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
+    <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
+      <div class="mission-content">
+        <div class="mission-art">${
+          photoPreview
+            ? `<img class="photo-preview" alt="촬영한 사진" src="${esc(photoPreview)}">`
+            : `<span class="mission-emblem">${event.done ? icon("check") : locked ? icon("lock") : missionIcon(event.preset)}</span>`
+        }</div>
+        <div class="mission-inner">
+          <div class="mission-time">${icon("clock")}${localTime(event.startsAt)} – ${localTime(getEnd(event))}</div>
+          <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진 미션을 완료했어요." : esc(event.instruction)}</p>
+          <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
+        </div>
       </div>${controls}</section>`;
   const now = Date.now();
   const tomorrow = +atDay(addDays(today(), 1));
@@ -901,7 +965,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.4.1");
+      const { verifyPhoto } = await import("./vision.js?v=1.5.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
@@ -1192,7 +1256,7 @@ app.addEventListener("click", (event) => {
   }
   if (action === "select-day") {
     selected = id;
-    renderCalendar(mode !== "month");
+    renderCalendar(mode === "week");
   }
   if (action === "today") openCalendar(today());
   if (action === "settings") settingsPage();
@@ -1231,9 +1295,14 @@ app.addEventListener("click", (event) => {
 });
 app.addEventListener("change", ({ target }) => {
   if (target.id === "cost-month") costPage(target.value);
-  if (target.name === "preset" && target.form?.id === "event-form")
-    target.form.querySelector("[data-custom]").hidden =
-      target.value !== "custom";
+  if (target.name === "preset" && target.form?.id === "event-form") {
+    const preset = target.value;
+    const guide = target.form.querySelector("[data-preset-guide]");
+    target.form.querySelector("[data-custom]").hidden = preset !== "custom";
+    guide.hidden = preset === "custom";
+    guide.className = `preset-guide ${presetClass(preset)}`;
+    guide.innerHTML = `<span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span>`;
+  }
   if (target.name === "start" && target.form?.id === "event-form") {
     const end = target.form.elements.end;
     const overnight = target.form.elements.overnight;

@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
-        web.setBackgroundColor(0xfff7f8fc);
+        web.setBackgroundColor(0xfffaf7f6);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -84,9 +84,11 @@ public final class MainActivity extends Activity {
                         : (asset.endsWith(".js") || asset.endsWith(".mjs")) ? "application/javascript"
                         : asset.endsWith(".wasm") ? "application/wasm"
                         : asset.endsWith(".svg") ? "image/svg+xml"
+                        : asset.endsWith(".woff2") ? "font/woff2"
                         : asset.endsWith(".json") ? "application/json" : "application/octet-stream";
                 try {
-                    return new WebResourceResponse(mime, mime.startsWith("application/wasm") ? null : "UTF-8", 200, "OK",
+                    String encoding = asset.endsWith(".wasm") || asset.endsWith(".woff2") ? null : "UTF-8";
+                    return new WebResourceResponse(mime, encoding, 200, "OK",
                             Collections.singletonMap("Cache-Control", "no-store"), getAssets().open(asset));
                 } catch (IOException error) { return null; }
             }

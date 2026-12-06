@@ -2,8 +2,8 @@
     <style name="TurnTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F5F6F1</item>
-        <item name="android:navigationBarColor">#F5F6F1</item>
+        <item name="android:statusBarColor">#FAF7F6</item>
+        <item name="android:navigationBarColor">#FAF7F6</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>
