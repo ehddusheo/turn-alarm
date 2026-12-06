@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.7.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.8.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -148,6 +148,8 @@ const iconPaths = {
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   close: "M6 6l12 12M18 6L6 18",
+  edit: "m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4",
+  list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   settings: "M4 7h16M4 17h16M8 4v6M16 14v6",
   book: "M12 6v14M3 5c3-1 6-.7 9 1 3-1.7 6-2 9-1v13c-3-1-6-.7-9 1-3-1.7-6-2-9-1V5Z",
   mat: "M3 12h3l3-7 4 14 3-7h5",
@@ -173,8 +175,8 @@ const missionIcon = (preset) =>
   icon(Object.hasOwn(presets, preset) ? preset : "camera");
 const presetClass = (preset) =>
   Object.hasOwn(presets, preset) ? preset : "custom";
-const iconButton = (name, action, label, cls = "") =>
-  `<button type="button" class="icon ${cls}" data-action="${action}" aria-label="${label}">${icon(name)}</button>`;
+const iconButton = (name, action, label, cls = "", id = "") =>
+  `<button type="button" class="icon ${cls}" data-action="${action}"${id ? ` data-id="${esc(id)}"` : ""} aria-label="${esc(label)}">${icon(name)}</button>`;
 const backButton = iconButton("previous", "back", "캘린더로 돌아가기");
 const button = (label, action, cls = "", id = "") =>
   `<button type="button" class="button ${cls}" data-action="${action}"${id ? ` data-id="${esc(id)}"` : ""}>${label}</button>`;
@@ -198,6 +200,7 @@ let outcome = "";
 let noticeTimer;
 let refreshHandle;
 let importRows = [];
+const calendarPositions = new Map();
 
 function refreshEvents() {
   events = android ? JSON.parse(android.snapshot()) : browserEvents;
@@ -415,27 +418,48 @@ function blockMarkup(day) {
     })
     .join("");
 }
-function overlapPage(id, day) {
+function overlapSheet(id, day) {
   const group = groupsFor(day).find((item) =>
     item.items.some(({ row }) => row.id === id),
   );
   if (!group) return;
-  const rows = group.items.map(({ row }) => scheduleRow(row, "open")).join("");
-  const slot =
-    group.start > Date.now()
-      ? button(
-          `${icon("plus")} 같은 시간에 추가`,
-          "add-at",
-          "secondary",
-          String(group.start),
-        )
-      : "";
-  showPage(
-    "겹친 일정",
-    `<section class="card overlap-list"><p class="section-meta">${dayLabel(day)} · ${localTime(group.start)}</p>
-    ${rows}${slot}</section>`,
-    "overlap",
-  );
+  showScheduleList(day, group);
+}
+function showScheduleList(day, group) {
+  const dialog = app.querySelector("#schedule-sheet");
+  const rows = group ? group.items.map(({ row }) => row) : eventsOn(day);
+  dialog.listView = { day, group };
+  dialog.dataset.view = "list";
+  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+    ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
+    <div class="sheet-rows">${rows.length ? rows.map((row) => `<div class="quick-row">${scheduleRow(row, "open")}${row.done ? "" : `<button type="button" class="icon" data-action="edit" data-id="${esc(row.id)}" aria-label="${esc(row.title)} 일정 수정">${icon("edit")}</button>`}</div>`).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
+    ${group && group.start > Date.now() ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`;
+  if (!dialog.open) dialog.showModal();
+  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
+}
+function openSchedule(id) {
+  const row = eventFor(id);
+  const dialog = app.querySelector("#schedule-sheet");
+  if (!row || !dialog) return;
+  if (!dialog.open) dialog.listView = null;
+  const fromList = dialog.listView;
+  dialog.dataset.view = "event";
+  const active = !row.done && row.dueAt <= Date.now();
+  dialog.innerHTML = `<header class="sheet-head event-sheet-head">
+      ${fromList ? iconButton("previous", "sheet-back", "일정 목록으로 돌아가기") : ""}
+      <span class="tone-icon ${presetClass(row.preset)}">${row.done ? icon("check") : missionIcon(row.preset)}</span>
+      <h2 id="schedule-sheet-title">${esc(row.title)}</h2>
+      ${iconButton("close", "close-sheet", "닫기")}
+    </header>
+    <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}–${dayKey(getEnd(row)) !== dayKey(row.startsAt) ? "다음 날 " : ""}${localTime(getEnd(row))}${row.repeat ? ` · ${esc(repeatLabel(row.repeat, dayNames))}` : ""}</p>
+    <p class="sheet-condition" dir="auto">${row.done ? "사진 미션 완료" : esc(row.instruction)}</p>
+    <div class="sheet-actions">
+      ${iconButton("copy", "duplicate", "일정 복사", "sheet-copy", row.id)}
+      ${row.done ? "" : button(`${icon("edit")} 일정 수정`, "edit", active ? "secondary" : "primary", row.id)}
+      ${row.done ? "" : button(`${icon("camera")} 사진 미션`, "open-mission", active ? "primary" : "secondary", row.id)}
+    </div>`;
+  if (!dialog.open) dialog.showModal();
+  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
 }
 function scheduleRow(event, action) {
   const caption =
@@ -506,8 +530,13 @@ function permissionsBanner() {
     return button("집중 잠금 설정", "settings", "permission");
   return "";
 }
+function rememberCalendarPosition() {
+  const content = app.querySelector(".time-scroll, .month-scroll");
+  if (content?.dataset.calendarView)
+    calendarPositions.set(content.dataset.calendarView, content.scrollTop);
+}
 function renderCalendar(keepScroll = false) {
-  const savedScroll = app.querySelector(".time-scroll")?.scrollTop;
+  rememberCalendarPosition();
   const segment = Object.entries(modes)
     .map(
       ([id, label]) =>
@@ -522,13 +551,18 @@ function renderCalendar(keepScroll = false) {
     <div id="permissions">${permissionsBanner()}</div>
     <section class="cal-controls" aria-label="캘린더 보기">
       <div class="period"><div><p class="period-note">${periodSubtitle()}</p><h1>${heading()}</h1></div>
-      <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}${iconButton("next", "next", "다음 기간")}</div></div>
+      <div class="period-nav">${mode === "month" ? "" : iconButton("list", "day-list", "선택한 날짜의 일정 목록", "day-list")}${iconButton("previous", "previous", "이전 기간")}${iconButton("next", "next", "다음 기간")}</div></div>
       <div class="view-switch" role="group" aria-label="보기 전환">${segment}</div></section>
     ${mode === "day" ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>${nextSchedule()}` : ""}
     ${mode === "month" ? monthGrid() : timeGrid()}
-    <div class="calendar-action"><button class="button primary add-schedule" type="button" data-action="add" aria-label="새 일정">${icon("plus")}<span>일정 추가</span></button></div>`;
-  const scroller = app.querySelector(".time-scroll");
-  if (scroller) {
+    <div class="calendar-action"><button class="button primary add-schedule" type="button" data-action="add" aria-label="새 일정">${icon("plus")}<span>일정 추가</span></button></div>
+    <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
+  const scroller = app.querySelector(".time-scroll, .month-scroll");
+  const view = mode === "week" ? visibleWeek(selected)[0] : mode === "month" ? selected.slice(0, 7) : selected;
+  scroller.dataset.calendarView = `${mode}-${view}`;
+  const savedScroll = calendarPositions.get(scroller.dataset.calendarView);
+  if (keepScroll && savedScroll != null) scroller.scrollTop = savedScroll;
+  else if (mode !== "month") {
     const ordered = (
       mode === "day"
         ? eventsOn(selected)
@@ -539,10 +573,7 @@ function renderCalendar(keepScroll = false) {
     const defaultStart =
       ordered[0] ??
       (selected === today() ? Math.max(540, minuteOfDay(Date.now())) : 540);
-    scroller.scrollTop =
-      keepScroll && savedScroll != null
-        ? savedScroll
-        : Math.max(0, Math.floor(defaultStart / 60 - 1) * hourHeight);
+    scroller.scrollTop = Math.max(0, Math.floor(defaultStart / 60 - 1) * hourHeight);
   }
 }
 function openCalendar(day = selected, keepScroll = false) {
@@ -562,10 +593,11 @@ function movePeriod(amount) {
   } else selected = addDays(selected, amount * (mode === "week" ? 7 : 1));
   renderCalendar();
 }
-function showPage(title, body, name) {
+function showPage(title, body, name, tools = "") {
+  rememberCalendarPosition();
   screen = name;
   app.dataset.screen = name;
-  app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1></header><div class="page-content">${body}</div>`;
+  app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1>${tools}</header><div class="page-content">${body}</div>`;
 }
 function snoozeUsage() {
   if (android?.snoozeUsage) return JSON.parse(android.snoozeUsage());
@@ -828,30 +860,51 @@ function costPage(month) {
   );
 }
 
-function presetOptions(preset = "book", allowAuto = true) {
-  const options = [
-    ...Object.entries(presets).map(([id, value]) => [id, value[0]]),
-  ];
-  if (allowAuto) options.unshift(["custom", "일정 이름으로 자동 작성"]);
-  return options
-    .map(
-      ([id, label]) =>
-        `<option value="${id}"${id === preset ? " selected" : ""}>${label}</option>`,
-    )
-    .join("");
+const timeLabels = { start: "시작", end: "종료" };
+const timeMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+const clockTime = (minutes) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
+
+function timeField(field, time) {
+  return `<button type="button" class="time-field" data-action="pick-time" data-id="${field}"><span>${timeLabels[field]}</span><strong data-time-value>${time}</strong>${icon("clock")}</button><input type="hidden" name="${field}" value="${time}">`;
 }
-function timeOptions(value) {
-  const slots = Array.from(
-    { length: 96 },
-    (_, n) => `${pad(Math.floor(n / 4))}:${pad((n % 4) * 15)}`,
-  );
-  if (!slots.includes(value)) slots.push(value);
-  return slots
-    .sort()
-    .map(
-      (time) => `<option${time === value ? " selected" : ""}>${time}</option>`,
-    )
-    .join("");
+function showTimePicker(form, field) {
+  const dialog = app.querySelector("#time-sheet");
+  const [hour, minute] = form.elements[field].value.split(":");
+  dialog.timeChoice = { field, hour, minute };
+  const minuteChoices = [...new Set(["00", "15", "30", "45", minute])].sort();
+  const pick = (value, part, selected) => `<button type="button" data-action="choose-time" data-part="${part}" data-id="${value}" aria-pressed="${selected}">${value}</button>`;
+  dialog.innerHTML = `<header class="sheet-head"><h2 id="time-sheet-title">${timeLabels[field]} 시각</h2>${iconButton("close", "close-time", "닫기")}</header>
+    <div class="time-options" role="group" aria-label="시">${Array.from({ length: 24 }, (_, i) => pick(pad(i), "hour", i === Number(hour))).join("")}</div>
+    <div class="time-options minute-options" role="group" aria-label="분">${minuteChoices.map((value) => pick(value, "minute", value === minute)).join("")}</div>
+    ${button(`${hour}:${minute} 적용`, "apply-time", "primary time-apply")}`;
+  dialog.showModal();
+}
+function renderEditorTimes(form) {
+  for (const field of Object.keys(timeLabels)) {
+    const trigger = form.querySelector(`[data-action=pick-time][data-id=${field}]`);
+    const value = form.elements[field].value;
+    const label = field === "end" && form.elements.overnight.checked ? `다음 날 ${value}` : value;
+    trigger.querySelector("strong").textContent = label;
+    trigger.setAttribute("aria-label", `${timeLabels[field]} 시각 ${label}`);
+  }
+}
+function applyTimeChoice(dialog) {
+  const form = app.querySelector("#event-form");
+  const { field, hour, minute } = dialog.timeChoice;
+  const { start, end, overnight } = form.elements;
+  const next = Number(hour) * 60 + Number(minute);
+  if (field === "start") {
+    const duration = timeMinutes(end.value) - timeMinutes(start.value) + (overnight.checked ? 1440 : 0);
+    const nextEnd = next + (duration > 0 && duration <= 1440 ? duration : 45);
+    start.value = clockTime(next);
+    end.value = clockTime(nextEnd);
+    overnight.checked = nextEnd >= 1440;
+  } else {
+    end.value = clockTime(next);
+    overnight.checked = next < timeMinutes(start.value) || (next === timeMinutes(start.value) && overnight.checked);
+  }
+  renderEditorTimes(form);
+  dialog.close();
 }
 const repeatChoices = {
   once: "한 번만",
@@ -931,85 +984,127 @@ function updateRepeatFields(form) {
 }
 
 function editForm(event, override, template) {
+  if (event?.done) return;
   eventId = event?.id || "";
   const nearest = Math.ceil((Date.now() + minute) / quarter) * quarter;
   const defaultStart =
     selected > dayKey(nearest) ? dayAtMinute(selected, 540) : nearest;
   const start = event?.startsAt || override || defaultStart;
   const end = event ? getEnd(event) : start + defaultDuration;
-  const preset = event?.autoMission ? "custom" : presetClass(event?.preset);
   showPage(
     event ? "일정 수정" : "새 일정",
     `<form id="event-form" class="card form">
     ${!event && events.length ? button(`${icon("copy")} 기존 일정 불러오기 ${icon("next")}`, "choose-template", "template-entry") : ""}
-    <label>일정 이름<input name="title" placeholder="예: 저녁 독서" required maxlength="60" value="${esc(event?.title)}"></label>
+    <label>일정 이름<input name="title" placeholder="예: 저녁 독서" required maxlength="60" value="${esc(event?.title)}" autocomplete="off"></label>
+    <section class="condition-card" aria-label="사진 미션">
+      <div class="condition-heading"><label for="condition">${icon("spark")} 사진 조건</label><button type="button" class="button text recommend-reset" data-action="recommend-reset" hidden>다시 추천</button></div>
+      <textarea id="condition" name="condition" rows="2" maxlength="160" dir="auto" placeholder="일정 이름을 입력하면 추천돼요" required></textarea>
+      <small data-recommend-status role="status" hidden></small>
+    </section>
     <label>날짜<input name="date" type="date" required value="${dayKey(start)}"></label>
-    <div class="fields"><label>시작<select name="start">${timeOptions(localTime(start))}</select></label>
-      <label>종료<select name="end">${timeOptions(localTime(end))}</select></label></div>
-    <label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
-    ${repeatFields(event, start)}
-    <label>사진 조건<select name="preset">${presetOptions(preset)}</select></label>
-    <p class="preset-guide" data-preset-guide hidden><span class="tone-icon"></span><span dir="auto"></span></p>
-    <footer class="form-actions">${event ? button("삭제", "remove", "text danger") : ""}<button class="button primary" type="submit">저장</button></footer>
-    </form><dialog class="template-sheet" id="template-sheet" aria-labelledby="template-title"></dialog>`,
+    <div class="fields">${timeField("start", localTime(start))}${timeField("end", localTime(end))}</div>
+    <details class="editor-options"${event?.seriesId ? " open" : ""}><summary>${icon("repeat")} 반복 및 기타${icon("next")}</summary>
+      <div class="editor-options-body"><label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
+      ${repeatFields(event, start)}</div>
+    </details>
+    ${event ? button("일정 삭제", "remove", "text danger delete-event") : ""}
+    </form><dialog class="template-sheet" id="template-sheet" aria-labelledby="template-title"></dialog>
+    <dialog class="template-sheet time-sheet" id="time-sheet" aria-labelledby="time-sheet-title"></dialog>`,
     "editor",
+    `<button class="button primary editor-save" type="submit" form="event-form">저장</button>`,
   );
   const form = app.querySelector("#event-form");
-  form.missionSource = event;
   if (template) applyTemplate(form, template);
-  else updatePresetGuide(form);
+  else setMissionSource(form, event);
+  renderEditorTimes(form);
   updateRepeatFields(form);
 }
 
 function formMission(form) {
-  const preset = form.elements.preset.value;
-  if (preset !== "custom") {
-    const [, instruction, question] = presets[preset];
-    return { preset, instruction, question, autoMission: false };
+  const instruction = form.elements.condition.value.trim();
+  if (!instruction) return null;
+  const { current, manual } = form.missionDraft;
+  if (current?.instruction === instruction) {
+    const { preset, question } = current;
+    return { preset, instruction, question, autoMission: !manual };
   }
-  const title = form.elements.title.value.trim();
-  const source = form.missionSource;
-  if (
-    source &&
-    title === source.title &&
-    (source.autoMission || source.preset === "custom") &&
-    source.instruction &&
-    source.question
-  ) {
-    const { preset, instruction, question, autoMission } = source;
-    return { preset, instruction, question, autoMission: Boolean(autoMission) };
-  }
-  const mission = missionFromTitle(title);
-  return mission && { ...mission, autoMission: true };
+  return { preset: "custom", instruction, question: instruction, autoMission: false };
 }
 
-function updatePresetGuide(form) {
-  const mission = formMission(form);
-  const guide = form.querySelector("[data-preset-guide]");
-  guide.hidden = !mission;
-  if (!mission) return;
-  guide.className = `preset-guide ${presetClass(mission.preset)}`;
-  guide.firstElementChild.innerHTML = missionIcon(mission.preset);
-  guide.lastElementChild.textContent = mission.instruction;
+function setMissionSource(form, source) {
+  clearTimeout(form.missionDraft?.timer);
+  form.missionDraft = {
+    source,
+    manual: Boolean(source?.instruction && !source.autoMission),
+    current: source?.instruction && source.question ? source : null,
+    ticket: 0,
+  };
+  form.elements.condition.value = form.missionDraft.current?.instruction || "";
+  updateRecommendation(form);
 }
+
+function recommendationStatus(form, text = "") {
+  const status = form.querySelector("[data-recommend-status]");
+  status.textContent = text;
+  status.hidden = !text;
+}
+
+function updateRecommendation(form) {
+  const draft = form.missionDraft;
+  clearTimeout(draft.timer);
+  const ticket = ++draft.ticket;
+  form.querySelector("[data-action=recommend-reset]").hidden = !draft.manual;
+  recommendationStatus(form);
+  if (draft.manual) return;
+  const title = form.elements.title.value.trim();
+  if (
+    draft.source?.title === title &&
+    draft.source.instruction &&
+    draft.source.question &&
+    draft.source.question !== title
+  ) {
+    draft.current = draft.source;
+    form.elements.condition.value = draft.current.instruction;
+    return;
+  }
+  draft.current = missionFromTitle(title);
+  form.elements.condition.value = draft.current?.instruction || "";
+  if (!draft.current?.general || title.length < 2) return;
+  recommendationStatus(form, "사진 조건 추천 중…");
+  draft.timer = setTimeout(async () => {
+    let scene;
+    try {
+      const { recommendScene } = await import("./vision.js?v=1.8.0");
+      if (!form.isConnected || draft !== form.missionDraft || ticket !== draft.ticket) return;
+      scene = await recommendScene(title);
+    } catch {
+      /* The locally written condition is still available. */
+    }
+    if (
+      !form.isConnected ||
+      draft !== form.missionDraft ||
+      ticket !== draft.ticket ||
+      title !== form.elements.title.value.trim()
+    ) return;
+    recommendationStatus(form);
+    if (!scene || draft.manual || document.activeElement === form.elements.condition) return;
+    draft.current = missionFromTitle(title, scene);
+    form.elements.condition.value = draft.current.instruction;
+  }, 550);
+}
+
 function applyTemplate(form, event) {
   for (const [field, value] of [
     ["start", localTime(event.startsAt)],
     ["end", localTime(getEnd(event))],
   ]) {
-    const select = form.elements[field];
-    if (![...select.options].some((item) => item.value === value))
-      select.add(new Option(value));
-    select.value = value;
+    form.elements[field].value = value;
   }
   form.elements.title.value = event.title;
-  form.missionSource = event;
-  form.elements.preset.value = event.autoMission
-    ? "custom"
-    : presetClass(event.preset);
   form.elements.overnight.checked =
     dayKey(getEnd(event)) !== dayKey(event.startsAt);
-  updatePresetGuide(form);
+  setMissionSource(form, event);
+  renderEditorTimes(form);
 }
 function chooseTemplate() {
   const seen = new Set();
@@ -1055,7 +1150,7 @@ function duplicateEvent(event) {
   editForm(null, start, event);
 }
 async function saveForm(form) {
-  const submit = form.querySelector('button[type="submit"]');
+  const submit = app.querySelector(".editor-save");
   if (submit.disabled) return;
   const fields = new FormData(form);
   const title = fields.get("title").trim();
@@ -1077,8 +1172,9 @@ async function saveForm(form) {
     localTime(getEnd(previous)) === fields.get("end")
   )
     endsAt = getEnd(previous);
-  if (!title || !Number.isFinite(startsAt) || !mission)
+  if (!title || !Number.isFinite(startsAt))
     return toast("일정 이름과 시각을 확인해 주세요.");
+  if (!mission) return toast("사진에 보일 장면을 적어 주세요.");
   if (
     !Number.isFinite(endsAt) ||
     endsAt <= startsAt ||
@@ -1131,7 +1227,7 @@ async function saveForm(form) {
   submit.disabled = false;
   if (error) return toast(error);
   refreshEvents();
-  if (form.isConnected) openCalendar(dayKey(startsAt));
+  if (form.isConnected) openCalendar(dayKey(startsAt), true);
   if (repeat) toast(`반복 일정 ${occurrences.length}회를 저장했어요.`);
 }
 
@@ -1157,6 +1253,7 @@ function routeGate() {
 function openMission(id) {
   const event = eventFor(id);
   if (!event) return;
+  rememberCalendarPosition();
   if (eventId !== id || screen !== "mission") clearPhoto();
   screen = "mission";
   eventId = id;
@@ -1179,7 +1276,7 @@ function renderMission() {
       : "");
   const tools =
     !locked && !busy
-      ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("more", "edit", "일정 수정")}</div>`
+      ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("edit", "edit", "일정 수정")}</div>`
       : "";
   const controls = event.done
     ? ""
@@ -1269,7 +1366,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.7.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.8.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
@@ -1359,16 +1456,18 @@ window.turnRefreshPermissions = () => {
 };
 window.turnBack = () => {
   if (routeGate()) return true;
-  if (screen === "calendar") return false;
-  const dialog = app.querySelector("#template-sheet[open]");
+  const dialog = app.querySelector("dialog[open]");
   if (dialog) {
-    dialog.close();
+    if (dialog.dataset.view === "event" && dialog.listView)
+      showScheduleList(dialog.listView.day, dialog.listView.group);
+    else dialog.close();
     return true;
   }
+  if (screen === "calendar") return false;
   clearPhoto();
   if (screen === "import" || screen === "openai" || screen === "cost")
     settingsPage();
-  else openCalendar();
+  else openCalendar(selected, true);
   return true;
 };
 if (android)
@@ -1391,7 +1490,6 @@ async function previewCalendar(data) {
     showPage(
       "일정 가져오기",
       `<form id="import-form" class="card form import-form">
-      <label>선택한 일정의 사진 조건<select name="preset">${presetOptions("book", false)}</select></label>
       <fieldset><legend>가져올 일정 · 앞으로 12주</legend>
       ${importRows
         .map(
@@ -1419,18 +1517,18 @@ async function saveImport(form) {
     .map((index) => importRows[Number(index)])
     .filter(Boolean);
   if (!rows.length) return toast("가져올 일정을 선택해 주세요.");
-  const preset = fields.get("preset");
-  const [, instruction, question] = presets[preset];
   let count = 0;
   let error = "";
   submit.disabled = true;
   for (const row of rows) {
+    const { preset, instruction, question } = missionFromTitle(row.title);
     error = await mutate("save", {
       ...row,
       id: "",
       preset,
       instruction,
       question,
+      autoMission: true,
     });
     if (error) break;
     count++;
@@ -1555,8 +1653,15 @@ app.addEventListener("pointercancel", endDrag);
 
 app.addEventListener("click", async (event) => {
   if (suppressOpen && event.target.closest("[data-column]")) return;
+  if (event.target.matches("dialog[open]")) {
+    const { left, right, top, bottom } = event.target.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) event.target.close();
+    return;
+  }
   const target = event.target.closest("button[data-action]");
   if (!target) {
+    const block = event.target.closest("[data-block]");
+    if (block && screen === "calendar" && !routeGate()) return openSchedule(block.dataset.block);
     const column = event.target.closest("[data-column]");
     if (
       !column ||
@@ -1614,9 +1719,24 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "add") editForm();
   if (action === "add-at") editForm(null, Number(id));
-  if (action === "overlap") overlapPage(id, target.dataset.day);
-  if (action === "edit") editForm(eventFor());
-  if (action === "duplicate") duplicateEvent(eventFor());
+  if (action === "overlap") overlapSheet(id, target.dataset.day);
+  if (action === "day-list") showScheduleList(selected);
+  if (action === "close-sheet") app.querySelector("#schedule-sheet").close();
+  if (action === "sheet-back") window.turnBack();
+  if (action === "edit") editForm(eventFor(id || eventId));
+  if (action === "duplicate") duplicateEvent(eventFor(id || eventId));
+  if (action === "pick-time") showTimePicker(target.form, id);
+  if (action === "close-time") app.querySelector("#time-sheet").close();
+  if (action === "choose-time") {
+    const dialog = target.closest("dialog");
+    const { part } = target.dataset;
+    dialog.timeChoice[part] = id;
+    target.parentElement.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+    target.setAttribute("aria-pressed", "true");
+    dialog.querySelector(".time-apply").textContent = `${dialog.timeChoice.hour}:${dialog.timeChoice.minute} 적용`;
+  }
+  if (action === "apply-time") applyTimeChoice(target.closest("dialog"));
+  if (action === "recommend-reset") setMissionSource(target.form);
   if (action === "choose-template") chooseTemplate();
   if (action === "close-template")
     app.querySelector("#template-sheet")?.close();
@@ -1626,7 +1746,8 @@ app.addEventListener("click", async (event) => {
     applyTemplate(app.querySelector("#event-form"), template);
     app.querySelector("#template-sheet")?.close();
   }
-  if (action === "open") openMission(id);
+  if (action === "open") openSchedule(id);
+  if (action === "open-mission") openMission(id);
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();
   if (action === "snooze") snooze();
@@ -1643,13 +1764,13 @@ app.addEventListener("click", async (event) => {
     const error = await mutate(following ? "removeFuture" : "remove", eventId);
     if (error) return toast(error);
     refreshEvents();
-    openCalendar();
+    openCalendar(selected, true);
   }
 });
 app.addEventListener("change", ({ target }) => {
   if (target.id === "cost-month") costPage(target.value);
   if (target.form?.id === "event-form") {
-    if (target.name === "preset") updatePresetGuide(target.form);
+    if (target.name === "overnight") renderEditorTimes(target.form);
     if (
       ["date", "scope", "repeatKind", "repeatUntil", "repeatDay"].includes(
         target.name,
@@ -1657,20 +1778,15 @@ app.addEventListener("change", ({ target }) => {
     )
       updateRepeatFields(target.form);
   }
-  if (target.name === "start" && target.form?.id === "event-form") {
-    const end = target.form.elements.end;
-    const overnight = target.form.elements.overnight;
-    if (!overnight.checked && end.value <= target.value) {
-      const [hour, mins] = target.value.split(":").map(Number);
-      const next = hour * 60 + mins + 45;
-      end.value = `${pad(Math.floor(next / 60) % 24)}:${pad(next % 60)}`;
-      overnight.checked = next >= 1440;
+});
+app.addEventListener("input", ({ target, isComposing }) => {
+  if (target.form?.id === "event-form") {
+    if (target.name === "title" && !isComposing) updateRecommendation(target.form);
+    if (target.name === "condition") {
+      target.form.missionDraft.manual = true;
+      updateRecommendation(target.form);
     }
   }
-});
-app.addEventListener("input", ({ target }) => {
-  if (target.name === "title" && target.form?.id === "event-form")
-    updatePresetGuide(target.form);
   if (target.id !== "template-search") return;
   const query = target.value.trim().toLocaleLowerCase("ko-KR");
   const sheet = target.closest("dialog");
@@ -1680,6 +1796,9 @@ app.addEventListener("input", ({ target }) => {
     if (!row.hidden) matches++;
   }
   sheet.querySelector("#template-empty").hidden = matches > 0;
+});
+app.addEventListener("compositionend", ({ target }) => {
+  if (target.name === "title" && target.form?.id === "event-form") updateRecommendation(target.form);
 });
 app.addEventListener("submit", (event) => {
   event.preventDefault();

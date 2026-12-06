@@ -25,7 +25,9 @@ const photoPrompt = (description) => `This is a photo of ${description}.`;
 let vision;
 let text;
 let bank;
+let examples;
 let queue = Promise.resolve();
+let latestRecommendation;
 
 function visionModel() {
   vision ||= Promise.all([
@@ -112,7 +114,8 @@ function checkStandard(image, preset, rule) {
       ((ordinaryMargin >= -0.003 && croppedMargin >= -0.003) ||
         (ordinaryMargin >= -0.009 && croppedMargin >= 0.01) ||
         (average >= 0.118 &&
-          ordinaryMargin >= 0.005 && croppedMargin >= -0.011))
+          ordinaryMargin >= 0.005 &&
+          croppedMargin >= -0.011))
     );
   }
   const margin = average - Math.max(...negatives);
@@ -121,23 +124,69 @@ function checkStandard(image, preset, rule) {
   return average >= 0.1 && margin >= 0.008;
 }
 
-async function checkCustom(image, question, background) {
-  const condition = question.trim().replace(/^[.?!。！？]+|[.?!。！？]+$/g, "");
-  if (!condition) return false;
+async function encodeText(prompt) {
   const [tokenizer, model] = await textModel();
-  const prompt = /[^\x00-\x7F]/u.test(condition)
-    ? condition
-    : photoPrompt(condition);
   const inputs = tokenizer([prompt], {
     padding: "max_length",
     max_length: 64,
     truncation: true,
   });
   const { pooler_output } = await model(inputs);
-  const [evidence] = pooler_output.normalize().tolist();
+  return pooler_output.normalize().tolist()[0];
+}
+
+async function checkCustom(image, question, background) {
+  const condition = question
+    .trim()
+    .replace(/^(?:(?:please )?(?:take (?:a|the) photo of|photograph))\s+/i, "")
+    .replace(
+      /\s*(?:보이게\s*)?(?:사진을?\s*)?(?:찍어\s*주세요|촬영해\s*주세요)[.!。]?$/u,
+      "",
+    )
+    .replace(/^[.?!。！？]+|[.?!。！？]+$/g, "")
+    .trim();
+  if (!condition) return false;
+  const evidence = await encodeText(
+    /[^\x00-\x7F]/u.test(condition) ? condition : photoPrompt(condition),
+  );
   const match = dot(image, evidence);
   const other = Math.max(...background.map((vector) => dot(image, vector)));
   return match >= 0.1 && match - other >= 0.015;
+}
+
+async function recommend({ id, title }) {
+  try {
+    if (id !== latestRecommendation) return self.postMessage({ id, scene: "" });
+    examples ||= fetch(local("./ai/v1/mission-examples.json"))
+      .then((response) => {
+        if (!response.ok) throw new Error("Mission examples unavailable");
+        return response.json();
+      })
+      .catch((error) => {
+        examples = undefined;
+        throw error;
+      });
+    const [vector, bank] = await Promise.all([encodeText(title), examples]);
+    // Water is recognized by its explicit title patterns. Its broad embedding
+    // overlaps many unrelated short titles in this model.
+    const ranked = Object.entries(bank)
+      .filter(([scene]) => scene !== "water")
+      .map(([scene, anchors]) => [
+        scene,
+        Math.max(...anchors.map((anchor) => dot(vector, anchor))),
+      ])
+      .sort((a, b) => b[1] - a[1]);
+    const [[scene, score], [, rival]] = ranked;
+    self.postMessage({
+      id,
+      scene:
+        scene !== "none" && score >= 0.78 && score - rival >= 0.022
+          ? scene
+          : "",
+    });
+  } catch {
+    self.postMessage({ id, scene: "" });
+  }
 }
 
 async function verify({ id, blob, question = "", preset }) {
@@ -164,5 +213,6 @@ async function verify({ id, blob, question = "", preset }) {
 }
 
 self.addEventListener("message", ({ data }) => {
-  queue = queue.then(() => verify(data));
+  if (data.title) latestRecommendation = data.id;
+  queue = queue.then(() => (data.title ? recommend(data) : verify(data)));
 });

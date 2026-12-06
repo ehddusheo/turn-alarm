@@ -228,18 +228,107 @@ const otherScenes = [
   [/готовить|nấu ăn/i, 7],
 ];
 
-export function missionFromTitle(value) {
-  const title = value
-    .trim()
-    .replace(/[\s.。!?！？]+$/, "")
-    .trim();
+const additionalScenes = {
+  piano: [
+    "피아노나 키보드의 건반이 보이게",
+    "the piano or keyboard keys",
+    "visible keys of a physical piano or musical keyboard",
+  ],
+  guitar: [
+    "기타의 줄과 손이 놓이는 부분이 보이게",
+    "the guitar strings and fretboard",
+    "the strings and fretboard of a physical guitar",
+  ],
+  knitting: [
+    "실과 뜨개바늘 또는 코바늘이 함께 보이게",
+    "your yarn and knitting needles or crochet hook",
+    "yarn together with knitting needles or a crochet hook",
+  ],
+  drawing: [
+    "종이와 준비한 그림 도구가 함께 보이게",
+    "your paper and drawing supplies",
+    "paper with drawing pencils, paint brushes, or other art supplies next to it",
+  ],
+  plant: [
+    "화분과 물뿌리개가 함께 보이게",
+    "the potted plant and watering can together",
+    "a potted houseplant beside a watering can or a container used to water it",
+  ],
+  desk: [
+    "정리할 책상 위가 한눈에 보이게",
+    "the desk surface you are about to tidy",
+    "the surface of a work desk or study desk",
+  ],
+  laundry: [
+    "빨랫감이 담긴 바구니가 보이게",
+    "the laundry basket with clothes in it",
+    "a laundry basket holding clothes",
+  ],
+  meditation: [
+    "명상할 때 앉을 방석이나 의자가 보이게",
+    "the cushion or chair you’ll sit on to meditate",
+    "a meditation cushion or a chair prepared for sitting",
+  ],
+  cycling: [
+    "자전거와 준비한 헬멧이 보이게",
+    "your bicycle and helmet",
+    "a bicycle with a cycling helmet beside it",
+  ],
+  cleaning: [
+    "청소할 바닥과 준비한 청소 도구가 함께 보이게",
+    "the floor and the cleaning tool you’ve set out",
+    "a floor with a vacuum cleaner, mop or broom visible beside it",
+  ],
+  beauty: [
+    "세면대에 준비한 세안용품이 보이게",
+    "the face wash you’ve set by the sink",
+    "facial cleanser or face wash beside a bathroom sink",
+  ],
+};
+const clearActivities = [
+  [/뜨개|코바늘|목도리\s*뜨기/i, "knitting"],
+  [/반려식물|화분|식물에\s*물/i, "plant"],
+  [/자전거|사이클링/i, "cycling"],
+];
+
+export function missionFromTitle(value, recommendedScene) {
+  const raw = value.trim();
+  const title = raw.replace(/[\s.。!?！？]+$/, "").trim() || raw;
   if (!title) return null;
-  const [guide, examples, generic] = wording[language(title)];
+  const locale = language(title);
+  const [guide, examples, generic] = wording[locale];
+  const activity = clearActivities.find(([pattern]) =>
+    pattern.test(title),
+  )?.[1];
+  const extra = additionalScenes[recommendedScene || activity];
+  if (extra && (locale === "ko" || locale === "en")) {
+    return {
+      preset: "custom",
+      instruction: guide(extra[locale === "ko" ? 0 : 1]),
+      question: extra[2],
+    };
+  }
+  if (recommendedScene) {
+    const index = scenes.findIndex(([, scene]) => scene === recommendedScene);
+    if (index >= 0) {
+      const [, scene, question] = scenes[index];
+      return {
+        preset: index < 3 ? scene : "custom",
+        instruction: guide(examples[index]),
+        question,
+      };
+    }
+  }
   let index = scenes.findIndex(([pattern]) => pattern.test(title));
   if (index < 0)
     index = otherScenes.find(([pattern]) => pattern.test(title))?.[1] ?? -1;
   if (index < 0)
-    return { preset: "custom", instruction: generic(title), question: title };
+    return {
+      preset: "custom",
+      instruction: generic(title),
+      question: raw,
+      general: true,
+    };
   const [, scene, question] = scenes[index];
   const preset = index < 3 ? scene : "custom";
   return { preset, instruction: guide(examples[index]), question };
