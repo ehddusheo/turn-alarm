@@ -1,6 +1,6 @@
 # 한칸
 
-[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.6.0/hankan-photo-test.apk)
+[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.7.0/hankan-photo-test.apk)
 
 갤럭시 테스트 앱에서 알림과 **알람 및 리마인더** 권한을 켭니다. 화면이 꺼져 있어도 예정 시각에 알림을 보내고, 알림을 누르면 해당 일정의 사진 미션이 열립니다. 첫 알림만 소리가 나며 10분 미루기는 모든 일정이 하루 한도를 공유합니다. 기본은 하루 2회이며 설정에서 조정할 수 있습니다. 사용 횟수는 기기의 자정에 초기화됩니다. 갤럭시 테스트 앱은 접근성 서비스를 제외한 빌드입니다.
 
@@ -8,13 +8,15 @@
 
 같은 시각에 여러 일정을 저장할 수 있습니다. 시간표에서 **겹친 일정**을 누르면 각 일정과 같은 시각에 추가하는 버튼이 표시됩니다. **새 일정 → 기존 일정 불러오기**로 날짜는 유지한 채 제목, 시각, 사진 조건을 가져오거나 일정 화면 상단에서 복사할 수 있습니다. 반복은 매일·요일 지정 매주·매월 중 선택하고 종료일을 정합니다. 매월 해당 날짜가 없으면 그 달의 마지막 날을 사용합니다. 반복 일정 수정과 삭제는 이 일정만 또는 이후 일정까지 선택할 수 있습니다.
 
+새 일정은 제목을 쓰면 촬영 안내 한 문장이 자동으로 표시됩니다. 독서·운동·공부처럼 준비 장면을 알 수 있는 제목은 찍을 대상을 구체적으로 안내합니다. 이전 일정의 사진 조건은 제목을 변경하지 않으면 다시 불러올 수 있습니다.
+
 기존 APK에 덮어 설치하면 같은 앱 저장소의 일정을 사용합니다. 이전 일정의 종료 시각은 시작 45분 뒤로 표시합니다. 웹과 APK는 각각 기기에 일정을 저장하며, 예약 알림은 Android APK에서 제공됩니다.
 
 ## 구현
 
 - 일·주·월 화면 전환은 [Google Calendar](https://support.google.com/calendar/answer/6110849?co=GENIE.Platform%3DAndroid&hl=en-AS), 블록형 주간 시간표는 [에브리타임](https://play.google.com/store/apps/details?hl=ko&id=com.everytime.v2), 사진 미션의 단순한 화면 흐름은 [Alarmy](https://alarmy-android.zendesk.com/hc/en-us/articles/50707015082009--New-Alarm-editor-is-here)를 참고했습니다.
 - Android `AlarmManager.setAlarmClock`으로 예약하며 시스템 알림에 일정 ID를 전달합니다. 설정에서 앱을 강제 종료했을 때는 다시 열면 유효한 예약을 재등록합니다.
-- 펼친 책, 운동 매트, 노트 조건은 [SigLIP 2 Base 224](https://huggingface.co/google/siglip2-base-patch16-224)의 [ONNX 변환본](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/ba1f3b0843f24bc5417d38e19c37b287d719b2f4)을 사용합니다. 모델 성능을 보정하기 위해 긍정 및 혼동 장면의 텍스트 벡터를 미리 계산하고, 앱에서 사진 벡터만 계산합니다. 직접 입력한 조건은 [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32)으로 비교합니다. 기기 내 판독을 기본으로 제공합니다. 앱과 웹에서 **설정 → 초대 코드 입력**으로 한칸 AI 베타를 시작합니다. 서버가 운영자 키로 GPT-5.4 mini를 호출하고 초대별 한도를 확인합니다. 서버 판독을 일시적으로 사용할 수 없으면 기기 내 모델로 확인합니다. [운영자 결제형 베타 안내](server/README.md)를 참조하세요. 촬영 임시 파일은 읽은 뒤 삭제합니다.
+- 기본 사진 판독은 [SigLIP 2 Base 384](https://huggingface.co/google/siglip2-base-patch16-384)의 [ONNX 변환본](https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/tree/99f5d40afb5331b81eecee4bb02c360fbb9cdf8a)을 사용합니다. 펼친 책·매트·노트·물 미션은 비교할 장면의 텍스트 벡터를 사전 계산하고, 다른 조건은 같은 다국어 모델에서 텍스트와 사진 벡터를 비교합니다. 이 모델의 토큰 임베딩은 `ai/pack-siglip-text.py`로 패킹했습니다. Android APK에 모델이 포함되어 있고, 웹에서는 처음 필요할 때 다운로드합니다. 촬영 임시 파일은 읽은 뒤 삭제합니다. 초대 코드로 연결하는 별도 [한칸 AI 서버](server/README.md)에서 오류가 생기면 기기에서 판독을 시도합니다.
 - [ical.js](https://github.com/kewisch/ical.js/tree/v2.2.1)로 .ics 파일을 읽습니다. 시작은 앞쪽 15분 칸, 종료는 뒤쪽 15분 칸에 맞춰 가져옵니다. 서드파티 라이선스는 `licenses/`에 있습니다.
 
 ## APK 빌드

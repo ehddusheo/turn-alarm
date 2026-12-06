@@ -808,8 +808,7 @@ button.day {
   border-radius: var(--card-radius);
   box-shadow: var(--shadow);
 }
-.form,
-.custom-fields {
+.form {
   display: grid;
   gap: 12px;
 }

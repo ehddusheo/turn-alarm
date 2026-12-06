@@ -87,7 +87,8 @@ public final class MainActivity extends Activity {
                         : asset.endsWith(".woff2") ? "font/woff2"
                         : asset.endsWith(".json") ? "application/json" : "application/octet-stream";
                 try {
-                    String encoding = asset.endsWith(".wasm") || asset.endsWith(".woff2") ? null : "UTF-8";
+                    String encoding = mime.startsWith("text/") || mime.equals("application/javascript")
+                            || mime.equals("application/json") || mime.equals("image/svg+xml") ? "UTF-8" : null;
                     return new WebResourceResponse(mime, encoding, 200, "OK",
                             Collections.singletonMap("Cache-Control", "no-store"), getAssets().open(asset));
                 } catch (IOException error) { return null; }
@@ -244,7 +245,8 @@ public final class MainActivity extends Activity {
         BitmapFactory.decodeFile(file.getAbsolutePath(), options);
         if (options.outWidth < 1 || options.outHeight < 1) throw new IOException("Invalid photo");
         options.inSampleSize = 1;
-        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1200) options.inSampleSize *= 2;
+        while (Math.max(options.outWidth, options.outHeight) / (options.inSampleSize * 2) >= 1180)
+            options.inSampleSize *= 2;
         options.inJustDecodeBounds = false;
         Bitmap image = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
         if (image == null) throw new IOException("Camera did not return a photo");
@@ -261,7 +263,7 @@ public final class MainActivity extends Activity {
             case ExifInterface.ORIENTATION_ROTATE_270: rotation.postRotate(270); break;
             default: break;
         }
-        float scale = Math.min(1f, 768f / Math.max(image.getWidth(), image.getHeight()));
+        float scale = Math.min(1f, 1180f / Math.max(image.getWidth(), image.getHeight()));
         rotation.postScale(scale, scale);
         Bitmap corrected = Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), rotation, true);
         ByteArrayOutputStream output = new ByteArrayOutputStream();

@@ -1,6 +1,6 @@
 {
   "_attn_implementation_autoset": true,
-  "_name_or_path": "google/siglip2-base-patch16-224",
+  "_name_or_path": "google/siglip2-base-patch16-384",
   "initializer_factor": 1.0,
   "model_type": "siglip",
   "text_config": {
@@ -11,6 +11,7 @@
   "torch_dtype": "float32",
   "transformers_version": "4.50.0.dev0",
   "vision_config": {
+    "image_size": 384,
     "model_type": "siglip_vision_model",
     "torch_dtype": "float32"
   }

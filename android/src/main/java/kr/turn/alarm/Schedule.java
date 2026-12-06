@@ -158,6 +158,7 @@ final class Schedule {
                     }
                     row.put("title", title).put("instruction", instruction).put("question", question)
                             .put("preset", preset).put("startsAt", start).put("endsAt", end);
+                    if (input.has("autoMission")) row.put("autoMission", input.optBoolean("autoMission"));
                     if (reschedule) row.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
                     if (repeat != null) row.put("seriesId", seriesId).put("seriesAt", start).put("repeat", repeat);
                     else if (following) {

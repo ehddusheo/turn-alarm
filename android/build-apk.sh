@@ -42,11 +42,12 @@ fi
 find "$build/classes" -name '*.class' -print > "$build/classes.txt"
 JAVA_HOME="$java" "$tools/d8" --lib "$platform" --min-api 26 --output "$build/dex" @"$build/classes.txt"
 cp "$site/index.html" "$site/turn.css" "$site/turn.js" "$site/vision.js" \
-  "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$site/schedule-pattern.js" "$build/assets/"
+  "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$site/schedule-pattern.js" \
+  "$site/mission-guide.js" "$build/assets/"
 cp -R "$site/vendor" "$site/licenses" "$site/fonts" "$build/assets/"
 cp "$site/ai/v1/runtime/transformers.min.js" "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.mjs" \
   "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.wasm" "$build/assets/ai/v1/runtime/"
-cp "$site/ai/v1/siglip2-presets.json" "$build/assets/ai/v1/"
+cp "$site/ai/v1/siglip2-384-presets.json" "$build/assets/ai/v1/"
 cp -R "$site/ai/v1/models" "$build/assets/ai/v1/models"
 cp "$build/dex/classes.dex" "$build/classes.dex"
 (cd "$build" && zip -q -r unsigned.apk classes.dex assets -x 'assets/ai/v1/models/*/onnx/*' && \

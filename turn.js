@@ -4,6 +4,7 @@ import {
   recurringDates,
   repeatLabel,
 } from "./schedule-pattern.js";
+import { missionFromTitle } from "./mission-guide.js";
 
 const app = document.querySelector("#app");
 const calendarInput = document.querySelector("#calendar-input");
@@ -13,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.6.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.7.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -246,6 +247,7 @@ function mutateBrowser(method, payload) {
       instruction,
       question,
       preset,
+      autoMission,
     } = payload;
     const slots = occurrences || [
       { startsAt: payload.startsAt, endsAt: payload.endsAt },
@@ -277,6 +279,7 @@ function mutateBrowser(method, payload) {
         startsAt,
         endsAt,
       });
+      if (autoMission !== undefined) row.autoMission = autoMission;
       if (repeat) Object.assign(row, { seriesId, seriesAt: startsAt, repeat });
       else if (following) {
         delete row.seriesId;
@@ -742,7 +745,7 @@ async function activateWebBeta(code) {
 
 async function verifyWebBeta(blob, preset, condition) {
   const source = await createImageBitmap(blob);
-  const scale = Math.min(1, 768 / Math.max(source.width, source.height));
+  const scale = Math.min(1, 1180 / Math.max(source.width, source.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(source.width * scale));
   canvas.height = Math.max(1, Math.round(source.height * scale));
@@ -825,11 +828,11 @@ function costPage(month) {
   );
 }
 
-function presetOptions(preset = "book", allowCustom = true) {
+function presetOptions(preset = "book", allowAuto = true) {
   const options = [
     ...Object.entries(presets).map(([id, value]) => [id, value[0]]),
   ];
-  if (allowCustom) options.push(["custom", "직접 입력"]);
+  if (allowAuto) options.unshift(["custom", "일정 이름으로 자동 작성"]);
   return options
     .map(
       ([id, label]) =>
@@ -934,7 +937,7 @@ function editForm(event, override, template) {
     selected > dayKey(nearest) ? dayAtMinute(selected, 540) : nearest;
   const start = event?.startsAt || override || defaultStart;
   const end = event ? getEnd(event) : start + defaultDuration;
-  const preset = presetClass(event?.preset || "book");
+  const preset = event?.autoMission ? "custom" : presetClass(event?.preset);
   showPage(
     event ? "일정 수정" : "새 일정",
     `<form id="event-form" class="card form">
@@ -946,23 +949,48 @@ function editForm(event, override, template) {
     <label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
     ${repeatFields(event, start)}
     <label>사진 조건<select name="preset">${presetOptions(preset)}</select></label>
-    <p class="preset-guide ${presetClass(preset)}" data-preset-guide${preset === "custom" ? " hidden" : ""}><span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span></p>
-    <div class="custom-fields" data-custom${preset === "custom" ? "" : " hidden"}><label>촬영 안내<input name="instruction" maxlength="160" placeholder="예: 물컵을 찍어 주세요" value="${esc(event?.instruction)}"></label><label>AI가 확인할 장면 (영어)<textarea name="question" maxlength="240" placeholder="A glass filled with water">${esc(event?.question)}</textarea></label></div>
+    <p class="preset-guide" data-preset-guide hidden><span class="tone-icon"></span><span dir="auto"></span></p>
     <footer class="form-actions">${event ? button("삭제", "remove", "text danger") : ""}<button class="button primary" type="submit">저장</button></footer>
     </form><dialog class="template-sheet" id="template-sheet" aria-labelledby="template-title"></dialog>`,
     "editor",
   );
   const form = app.querySelector("#event-form");
+  form.missionSource = event;
   if (template) applyTemplate(form, template);
+  else updatePresetGuide(form);
   updateRepeatFields(form);
 }
-function updatePresetGuide(form) {
+
+function formMission(form) {
   const preset = form.elements.preset.value;
+  if (preset !== "custom") {
+    const [, instruction, question] = presets[preset];
+    return { preset, instruction, question, autoMission: false };
+  }
+  const title = form.elements.title.value.trim();
+  const source = form.missionSource;
+  if (
+    source &&
+    title === source.title &&
+    (source.autoMission || source.preset === "custom") &&
+    source.instruction &&
+    source.question
+  ) {
+    const { preset, instruction, question, autoMission } = source;
+    return { preset, instruction, question, autoMission: Boolean(autoMission) };
+  }
+  const mission = missionFromTitle(title);
+  return mission && { ...mission, autoMission: true };
+}
+
+function updatePresetGuide(form) {
+  const mission = formMission(form);
   const guide = form.querySelector("[data-preset-guide]");
-  form.querySelector("[data-custom]").hidden = preset !== "custom";
-  guide.hidden = preset === "custom";
-  guide.className = `preset-guide ${presetClass(preset)}`;
-  guide.innerHTML = `<span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span>`;
+  guide.hidden = !mission;
+  if (!mission) return;
+  guide.className = `preset-guide ${presetClass(mission.preset)}`;
+  guide.firstElementChild.innerHTML = missionIcon(mission.preset);
+  guide.lastElementChild.textContent = mission.instruction;
 }
 function applyTemplate(form, event) {
   for (const [field, value] of [
@@ -975,13 +1003,12 @@ function applyTemplate(form, event) {
     select.value = value;
   }
   form.elements.title.value = event.title;
-  form.elements.preset.value = presetClass(event.preset);
+  form.missionSource = event;
+  form.elements.preset.value = event.autoMission
+    ? "custom"
+    : presetClass(event.preset);
   form.elements.overnight.checked =
     dayKey(getEnd(event)) !== dayKey(event.startsAt);
-  form.elements.instruction.value =
-    event.preset === "custom" ? event.instruction : "";
-  form.elements.question.value =
-    event.preset === "custom" ? event.question : "";
   updatePresetGuide(form);
 }
 function chooseTemplate() {
@@ -1036,11 +1063,7 @@ async function saveForm(form) {
   let startsAt = Date.parse(`${date}T${fields.get("start")}`);
   const endDate = fields.has("overnight") && date ? addDays(date, 1) : date;
   let endsAt = Date.parse(`${endDate}T${fields.get("end")}`);
-  const preset = fields.get("preset");
-  const [instruction, question] =
-    preset === "custom"
-      ? [fields.get("instruction").trim(), fields.get("question").trim()]
-      : presets[preset].slice(1);
+  const mission = formMission(form);
   const previous = eventFor();
   if (
     previous &&
@@ -1054,8 +1077,8 @@ async function saveForm(form) {
     localTime(getEnd(previous)) === fields.get("end")
   )
     endsAt = getEnd(previous);
-  if (!title || !Number.isFinite(startsAt) || !instruction || !question)
-    return toast("이름, 시각, 사진 조건을 입력해 주세요.");
+  if (!title || !Number.isFinite(startsAt) || !mission)
+    return toast("일정 이름과 시각을 확인해 주세요.");
   if (
     !Number.isFinite(endsAt) ||
     endsAt <= startsAt ||
@@ -1100,9 +1123,7 @@ async function saveForm(form) {
     title,
     startsAt,
     endsAt,
-    preset,
-    instruction,
-    question,
+    ...mission,
     repeat,
     occurrences,
     following: fields.get("scope") === "future",
@@ -1248,7 +1269,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.6.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.7.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
@@ -1267,6 +1288,7 @@ async function readPhoto(blob, id, jpeg) {
     } else
       outcome =
         feedback ||
+        (preset === "book" ? photoFeedback.one_page : "") ||
         (usingFallback
           ? "기기에서 조건을 확인하지 못했어요. 안내에 맞춰 다시 찍어 주세요."
           : "조건이 사진에 잘 보이게 다시 찍어 주세요.");
@@ -1647,6 +1669,8 @@ app.addEventListener("change", ({ target }) => {
   }
 });
 app.addEventListener("input", ({ target }) => {
+  if (target.name === "title" && target.form?.id === "event-form")
+    updatePresetGuide(target.form);
   if (target.id !== "template-search") return;
   const query = target.value.trim().toLocaleLowerCase("ko-KR");
   const sheet = target.closest("dialog");

@@ -1,13 +1,13 @@
 import {
   AutoProcessor,
   AutoTokenizer,
-  CLIPTextModelWithProjection,
-  CLIPVisionModelWithProjection,
   RawImage,
+  SiglipTextModel,
   SiglipVisionModel,
   dot,
   env,
 } from "./ai/v1/runtime/transformers.min.js";
+import { evidenceScene } from "./mission-guide.js";
 
 const local = (path) => new URL(path, import.meta.url).href;
 env.allowLocalModels = true;
@@ -19,55 +19,51 @@ env.backends.onnx.wasm.numThreads = 1;
 env.backends.onnx.wasm.proxy = false;
 env.backends.onnx.wasm.wasmPaths = local("./ai/v1/runtime/");
 
-const siglipId = "onnx-community/siglip2-base-patch16-224-ONNX";
-const clipId = "Xenova/clip-vit-base-patch32";
-
-const defaultThreshold = { min: 0.1, margin: 0.008 };
-const generalScenes = [
-  "an unrelated room without the requested object",
-  "an ordinary scene with none of the requested activity",
-  "a blank wall or bare floor",
-  "a hand holding a phone",
-  "an empty table",
-  "a blurry or dark photograph with nothing recognizable",
-];
-let standard;
-let custom;
+const modelId = "onnx-community/siglip2-base-patch16-384-ONNX";
+const options = { device: "wasm", dtype: "q4f16" };
+const photoPrompt = (description) => `This is a photo of ${description}.`;
+let vision;
+let text;
+let bank;
 let queue = Promise.resolve();
-const options = { device: "wasm" };
 
-function standardModel() {
-  standard ||= Promise.all([
-    AutoProcessor.from_pretrained(siglipId),
-    SiglipVisionModel.from_pretrained(siglipId, { ...options, dtype: "q4f16" }),
-    fetch(local("./ai/v1/siglip2-presets.json?v=1.1.0")).then((response) => {
-      if (!response.ok) throw new Error("SigLIP 2 text embeddings unavailable");
-      return response.json();
-    }),
+function visionModel() {
+  vision ||= Promise.all([
+    AutoProcessor.from_pretrained(modelId),
+    SiglipVisionModel.from_pretrained(modelId, options),
   ]).catch((error) => {
-    standard = undefined;
+    vision = undefined;
     throw error;
   });
-  return standard;
+  return vision;
 }
 
-function customModel() {
-  custom ||= Promise.all([
-    AutoProcessor.from_pretrained(clipId),
-    CLIPVisionModelWithProjection.from_pretrained(clipId, {
+function textModel() {
+  text ||= Promise.all([
+    AutoTokenizer.from_pretrained(modelId),
+    SiglipTextModel.from_pretrained(modelId, {
       ...options,
-      dtype: "q4f16",
-    }),
-    AutoTokenizer.from_pretrained(clipId),
-    CLIPTextModelWithProjection.from_pretrained(clipId, {
-      ...options,
-      dtype: "q8",
+      use_external_data_format: true,
+      session_options: { graphOptimizationLevel: "basic" },
     }),
   ]).catch((error) => {
-    custom = undefined;
+    text = undefined;
     throw error;
   });
-  return custom;
+  return text;
+}
+
+function rules() {
+  bank ||= fetch(local("./ai/v1/siglip2-384-presets.json"))
+    .then((response) => {
+      if (!response.ok) throw new Error("SigLIP 2 text embeddings unavailable");
+      return response.json();
+    })
+    .catch((error) => {
+      bank = undefined;
+      throw error;
+    });
+  return bank;
 }
 
 function brightenDarkPhoto(tensor) {
@@ -88,68 +84,78 @@ function brightenDarkPhoto(tensor) {
     pixels[i] = Math.min(1, (pixels[i] + 1) * gain - 1);
 }
 
-async function checkStandard(photo, preset) {
-  const [processor, model, bank] = await standardModel();
-  const inputs = await processor(photo);
-  if (preset === "book") brightenDarkPhoto(inputs.pixel_values);
+async function encodeImage(blob) {
+  const [processor, model] = await visionModel();
+  const inputs = await processor(await RawImage.fromBlob(blob));
+  brightenDarkPhoto(inputs.pixel_values);
   const { pooler_output } = await model(inputs);
-  const [image] = pooler_output.normalize().tolist();
-  const rule = bank[preset];
+  return pooler_output.normalize().tolist()[0];
+}
+
+function checkStandard(image, preset, rule) {
   const scores = rule.vectors.map((vector) => dot(image, vector));
   const positive = scores.slice(0, rule.positive);
   const average =
     positive.reduce((sum, score) => sum + score, 0) / positive.length;
-  const rival = Math.max(...scores.slice(rule.positive));
+  const negatives = scores.slice(rule.positive);
   if (preset === "book") {
-    // Cropped-page prompts can also match a clear spread. Only allow a close
-    // cropped-page score when the independent open-book prompts agree strongly.
-    const gap = average - rival;
+    // A close book spread can resemble a single page. Require stronger
+    // agreement and a separate margin from covers and screen photos in that case.
     const ordinaryRival = Math.max(
-      ...scores.slice(rule.positive, rule.positive + rule.ordinaryNegatives),
+      ...negatives.slice(0, rule.ordinaryNegatives),
     );
+    const croppedRival = Math.max(...negatives.slice(rule.ordinaryNegatives));
+    const ordinaryMargin = average - ordinaryRival;
+    const croppedMargin = average - croppedRival;
     return (
-      average >= 0.102 &&
-      average - ordinaryRival >= 0.002 &&
-      (gap >= 0.002 || (average >= 0.145 && gap >= -0.01))
+      average >= 0.095 &&
+      ((ordinaryMargin >= -0.003 && croppedMargin >= -0.003) ||
+        (ordinaryMargin >= -0.009 && croppedMargin >= 0.01) ||
+        (average >= 0.118 &&
+          ordinaryMargin >= 0.005 && croppedMargin >= -0.011))
     );
   }
-  return (
-    average >= defaultThreshold.min &&
-    average - rival >= defaultThreshold.margin
-  );
+  const margin = average - Math.max(...negatives);
+  if (preset === "water") return average >= 0.126 && margin >= -0.013;
+  if (preset === "notebook") return average >= 0.108 && margin >= 0.002;
+  return average >= 0.1 && margin >= 0.008;
 }
 
-async function checkCustom(photo, question) {
-  const [processor, vision, tokenizer, text] = await customModel();
-  const condition = question.trim().replace(/^[.?!]+|[.?!]+$/g, "");
+async function checkCustom(image, question, background) {
+  const condition = question.trim().replace(/^[.?!。！？]+|[.?!。！？]+$/g, "");
   if (!condition) return false;
-  const prompts = [condition, ...generalScenes].map(
-    (label) => `A photo of ${label}.`,
-  );
-  const inputs = tokenizer(prompts, {
-    padding: true,
+  const [tokenizer, model] = await textModel();
+  const prompt = /[^\x00-\x7F]/u.test(condition)
+    ? condition
+    : photoPrompt(condition);
+  const inputs = tokenizer([prompt], {
+    padding: "max_length",
+    max_length: 64,
     truncation: true,
-    max_length: 77,
   });
-  const [{ image_embeds }, { text_embeds }] = await Promise.all([
-    processor(photo).then((input) => vision(input)),
-    text(inputs),
-  ]);
-  const [image] = image_embeds.normalize().tolist();
-  const [match, ...others] = text_embeds
-    .normalize()
-    .tolist()
-    .map((vector) => dot(image, vector));
-  return match >= 0.22 && match - Math.max(...others) >= 0.02;
+  const { pooler_output } = await model(inputs);
+  const [evidence] = pooler_output.normalize().tolist();
+  const match = dot(image, evidence);
+  const other = Math.max(...background.map((vector) => dot(image, vector)));
+  return match >= 0.1 && match - other >= 0.015;
 }
 
 async function verify({ id, blob, question = "", preset }) {
   try {
+    if (!vision) self.postMessage({ id, status: "판독 모델 불러오는 중…" });
+    const entries = await rules();
+    const scene = preset === "custom" ? evidenceScene(question) : preset;
+    const rule = scene && entries[scene];
+    if (!rule && !text)
+      self.postMessage({ id, status: "판독 모델 불러오는 중…" });
+    const [image] = await Promise.all([
+      encodeImage(blob),
+      rule ? null : textModel(),
+    ]);
     self.postMessage({ id, status: "사진 확인 중…" });
-    const photo = await RawImage.fromBlob(blob);
-    const passed = ["book", "mat", "notebook"].includes(preset)
-      ? await checkStandard(photo, preset)
-      : await checkCustom(photo, question);
+    const passed = rule
+      ? checkStandard(image, scene, rule)
+      : await checkCustom(image, question, entries.background);
     self.postMessage({ id, passed });
   } catch (error) {
     console.error("Photo verification failed", error);
