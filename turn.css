@@ -458,6 +458,7 @@ button.day {
   box-shadow: var(--shadow);
 }
 .timeline {
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -561,11 +562,6 @@ button.day {
 }
 .block.done {
   opacity: 0.65;
-}
-.block.dragging {
-  z-index: 5;
-  opacity: 0.82;
-  box-shadow: 0 5px 18px #5138713a;
 }
 .block-open {
   display: flex;
@@ -684,6 +680,97 @@ button.day {
   margin: 8px auto 0;
   border-top: 1px solid currentColor;
   opacity: 0.68;
+}
+.block-open,
+.overlap-block,
+.quick-row .schedule-row {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.held-event {
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+.block.drag-source {
+  opacity: 0.34;
+}
+.placement-ghost {
+  position: absolute;
+  z-index: 7;
+  inset-inline: 2px;
+  display: grid;
+  align-items: center;
+  padding-inline: 3px;
+  border: 2px solid var(--brand);
+  border-radius: 8px;
+  background: var(--tone);
+  color: var(--tone-ink);
+  font-size: 0.72rem;
+  font-weight: 800;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.placement-ghost.past {
+  border-color: var(--danger);
+}
+.drag-readout {
+  position: absolute;
+  z-index: 8;
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: var(--brand-strong);
+  color: white;
+  box-shadow: 0 5px 12px #39245333;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  pointer-events: none;
+}
+.is-placing .timeline :is(.block, .overlap-block) {
+  pointer-events: none;
+  opacity: 0.62;
+}
+.is-placing .time-column {
+  cursor: crosshair;
+}
+.placement-bar {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 5px 4px 10px;
+  border: 1px solid #e6d8ef;
+  border-radius: 15px;
+  background: #f6eef9;
+  color: var(--brand-strong);
+}
+.placement-bar > span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.placement-bar > span > span {
+  display: grid;
+  min-width: 0;
+}
+.placement-bar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.87rem;
+}
+.placement-bar small {
+  font-size: 0.77rem;
+}
+.placement-bar .button {
+  flex: none;
+  min-height: 43px;
 }
 
 .month-scroll {
@@ -1438,6 +1525,27 @@ input[type="checkbox"] {
 .sheet-copy {
   flex: none;
   color: var(--brand-strong);
+}
+.quick-row > .icon {
+  width: 40px;
+}
+.quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.quick-actions .button {
+  min-height: 48px;
+  justify-content: center;
+  padding-inline: 4px;
+  font-size: 0.92rem;
+}
+.quick-actions .danger {
+  color: var(--danger);
+  background: #faf0f3;
+}
+.remove-actions > :only-child {
+  grid-column: 1 / -1;
 }
 .sheet-caption {
   margin: 3px 4px 12px;

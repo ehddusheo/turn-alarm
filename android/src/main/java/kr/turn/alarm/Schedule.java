@@ -113,6 +113,26 @@ final class Schedule {
         synchronized (LOCK) {
             try {
                 JSONObject input = new JSONObject(raw);
+                JSONArray events = read(context);
+                String placement = input.optString("placement");
+                if (!placement.isEmpty()) {
+                    JSONObject source = eventIn(events, input.optString("id"));
+                    if (source == null) return "일정을 찾을 수 없어요.";
+                    boolean copy = "copy".equals(placement);
+                    boolean resize = "resize".equals(placement);
+                    if (!copy && !resize && !"move".equals(placement)) return "일정 상태를 확인해 주세요.";
+                    long sourceStart = source.optLong("startsAt");
+                    if (!copy && (source.optBoolean("done") || sourceStart <= System.currentTimeMillis()))
+                        return "아직 시작하지 않은 일정만 옮길 수 있어요.";
+                    long start = resize ? sourceStart : input.optLong("startsAt");
+                    long end = resize ? input.optLong("endsAt")
+                            : start + source.optLong("endsAt", sourceStart + 2_700_000L) - sourceStart;
+                    input = new JSONObject().put("id", copy ? "" : source.optString("id"))
+                            .put("startsAt", start).put("endsAt", end);
+                    for (String field : new String[]{"title", "instruction", "question", "preset", "autoMission"}) {
+                        if (source.has(field)) input.put(field, source.get(field));
+                    }
+                }
                 String id = input.optString("id");
                 String title = input.optString("title").trim();
                 String instruction = input.optString("instruction").trim();
@@ -120,7 +140,6 @@ final class Schedule {
                 String preset = input.optString("preset", "custom");
                 if (title.isEmpty() || title.length() > 60 || instruction.isEmpty() || instruction.length() > 160
                         || question.isEmpty() || question.length() > 240) return "일정과 사진 조건을 확인해 주세요.";
-                JSONArray events = read(context);
                 JSONObject current = id.isEmpty() ? null : eventIn(events, id);
                 if (!id.isEmpty() && current == null) return "일정을 찾을 수 없어요.";
                 if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
