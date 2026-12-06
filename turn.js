@@ -1,3 +1,10 @@
+import {
+  followsSeries,
+  overlappingGroups,
+  recurringDates,
+  repeatLabel,
+} from "./schedule-pattern.js";
+
 const app = document.querySelector("#app");
 const calendarInput = document.querySelector("#calendar-input");
 const notice = document.querySelector("#notice");
@@ -6,7 +13,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.5.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.6.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -150,6 +157,11 @@ const iconPaths = {
   calendar:
     "M6 3v4m12-4v4M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+  repeat: "M20 8H5l3-3M4 16h15l-3 3M20 8v4M4 16v-4",
+  copy: "M8 7V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2M6 7h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z",
+  layers: "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  spark:
+    "M12 3c.8 5.1 3.9 8.2 9 9-5.1.8-8.2 3.9-9 9-.8-5.1-3.9-8.2-9-9 5.1-.8 8.2-3.9 9-9Z",
   camera: "M3 8h4l2-3h6l2 3h4v11H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   lock: "M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3",
   import: "M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5",
@@ -203,25 +215,82 @@ function toast(message) {
     notice.hidden = true;
   }, 3600);
 }
-function mutate(method, payload) {
+async function mutate(method, payload) {
   if (android)
     return android[method](
       method === "save" ? JSON.stringify(payload) : payload,
     );
+  const save = () => {
+    loadBrowserState(localStorage.getItem(key));
+    refreshEvents();
+    return mutateBrowser(method, payload);
+  };
+  try {
+    return navigator.locks
+      ? await navigator.locks.request("hankan-calendar", save)
+      : save();
+  } catch {
+    return "일정을 저장하지 못했어요.";
+  }
+}
+function mutateBrowser(method, payload) {
   const previous = browserState();
   const event = eventFor(method === "save" ? payload.id : payload);
   if (method === "save") {
     if (payload.id && (!event || event.done)) return "일정을 수정할 수 없어요.";
-    if (payload.startsAt !== event?.startsAt && payload.startsAt <= Date.now())
+    const {
+      occurrences,
+      repeat,
+      following,
+      title,
+      instruction,
+      question,
+      preset,
+    } = payload;
+    const slots = occurrences || [
+      { startsAt: payload.startsAt, endsAt: payload.endsAt },
+    ];
+    const now = Date.now();
+    if (
+      slots.some(
+        ({ startsAt }, index) =>
+          (index > 0 || startsAt !== event?.startsAt) && startsAt <= now,
+      )
+    )
       return "지금보다 이후 시각을 선택해 주세요.";
-    const row = event || { id: crypto.randomUUID(), snoozes: 0 };
-    if (!event) browserEvents.push(row);
-    if (row.startsAt !== payload.startsAt)
-      Object.assign(row, { dueAt: payload.startsAt, snoozes: 0 });
-    Object.assign(row, { ...payload, id: row.id });
-  } else if (method === "remove")
-    browserEvents = browserEvents.filter((item) => item.id !== payload);
-  else if (method === "complete" && event && !event.done) event.done = true;
+    const seriesId = repeat ? event?.seriesId || crypto.randomUUID() : "";
+    if (following)
+      browserEvents = browserEvents.filter(
+        (item) => item === event || !followsSeries(item, event),
+      );
+    slots.forEach(({ startsAt, endsAt }, index) => {
+      const existing = index === 0 && event;
+      const row = existing || { id: crypto.randomUUID(), snoozes: 0 };
+      if (!existing) browserEvents.push(row);
+      if (row.startsAt !== startsAt)
+        Object.assign(row, { dueAt: startsAt, snoozes: 0 });
+      Object.assign(row, {
+        title,
+        instruction,
+        question,
+        preset,
+        startsAt,
+        endsAt,
+      });
+      if (repeat) Object.assign(row, { seriesId, seriesAt: startsAt, repeat });
+      else if (following) {
+        delete row.seriesId;
+        delete row.seriesAt;
+        delete row.repeat;
+      }
+    });
+  } else if (method === "remove" || method === "removeFuture") {
+    browserEvents = browserEvents.filter(
+      (item) =>
+        item.id !== payload &&
+        !(method === "removeFuture" && followsSeries(item, event)),
+    );
+  } else if (method === "complete" && event && !event.done) event.done = true;
   else if (method === "snooze" && event && canSnooze(event)) {
     const day = today();
     browserSnoozeDays[day] = (browserSnoozeDays[day] || 0) + 1;
@@ -265,11 +334,12 @@ function periodSubtitle() {
     : `${date.getFullYear()}년`;
 }
 function dayButton(day) {
+  const weekend = weekday(day) === 0 || weekday(day) === 6;
   const marks = eventsOn(day)
     .slice(0, 3)
     .map((row) => `<i class="${presetClass(row.preset)}"></i>`)
     .join("");
-  return `<button type="button" class="${dateClass(day)}" data-action="select-day" data-id="${day}"
+  return `<button type="button" class="${dateClass(day)}${weekend ? " weekend" : ""}" data-action="select-day" data-id="${day}"
     aria-pressed="${day === selected}"${day === today() ? ' aria-current="date"' : ""}
     aria-label="${dayLabel(day)}"><span class="weekday">${dayNames[weekday(day)]}</span>
     <b>${atDay(day).getDate()}</b><span class="dots" aria-hidden="true">${marks}</span></button>`;
@@ -290,56 +360,89 @@ function nextSchedule() {
     <small>${next.dueAt <= now ? "진행 중" : "다음 일정"}</small><strong>${esc(next.title)}</strong></span>
     <time>${localTime(next.dueAt)}</time><span class="next-chevron">${icon("next")}</span></button>`;
 }
-function blockMarkup(day) {
-  const rows = eventsOn(day);
-  const blocks = [];
-  let lanes = [];
-  let group = [];
-  let groupEnd = 0;
-  const closeGroup = () => {
-    for (const item of group) blocks.push({ ...item, count: lanes.length });
-    group = [];
-    lanes = [];
+function groupsFor(day) {
+  return overlappingGroups(
+    eventsOn(day),
+    +atDay(day),
+    +atDay(addDays(day, 1)),
+    getEnd,
+  );
+}
+function blockDimensions(start, end, dayEnd) {
+  const startMin = minuteOfDay(start);
+  const endMin = end === dayEnd ? 1440 : minuteOfDay(end);
+  return {
+    top: (startMin * hourHeight) / 60,
+    height: Math.max(13, ((endMin - startMin) * hourHeight) / 60 - 1),
   };
-  for (const row of rows) {
-    const dayStart = +atDay(day),
-      dayEnd = +atDay(addDays(day, 1));
-    const start = Math.max(row.startsAt, dayStart);
-    const end = Math.min(getEnd(row), dayEnd);
-    if (start >= groupEnd) closeGroup();
-    groupEnd = Math.max(end, group.length ? groupEnd : 0);
-    let lane = lanes.findIndex((time) => time <= start);
-    if (lane < 0) lane = lanes.length;
-    lanes[lane] = end;
-    group.push({ row, start, end, lane, dayEnd });
-  }
-  closeGroup();
-  return blocks
-    .map(({ row, start, end, lane, count, dayEnd }) => {
-      const top = (minuteOfDay(start) * hourHeight) / 60;
-      const pin = end === dayEnd ? 1440 : minuteOfDay(end);
-      const height = Math.max(
-        13,
-        ((pin - minuteOfDay(start)) * hourHeight) / 60 - 1,
-      );
-      const grip =
-        !row.done && row.startsAt > Date.now() && row.startsAt === start
-          ? '<span class="grip" data-drag="move" title="블록 이동" aria-hidden="true"></span>'
-          : "";
-      const resize =
-        grip && end === getEnd(row) && height >= 24
-          ? '<span class="resize" data-drag="end" title="끝 시각 조정" aria-hidden="true"></span>'
-          : "";
-      const insetIcon =
-        mode === "day" && height >= 34
-          ? `<span class="block-icon">${row.done ? icon("check") : missionIcon(row.preset)}</span>`
-          : "";
-      return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}"
-      style="--top:${top}px;--height:${height}px;--left:${(100 * lane) / count}%;--width:${100 / count}%">
-      <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}">
-      ${insetIcon}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" ? `–${localTime(end)}` : ""}</small></span></button>${grip}${resize}</div>`;
+}
+function blockMarkup(day) {
+  const dayEnd = +atDay(addDays(day, 1));
+  return groupsFor(day)
+    .map((group) => {
+      if (group.items.length > (mode === "week" ? 1 : 2)) {
+        const { row } = group.items[0];
+        const { top, height } = blockDimensions(group.start, group.end, dayEnd);
+        return `<button class="overlap-block ${presetClass(row.preset)}${height < 30 ? " short" : ""}" type="button" data-action="overlap"
+        data-id="${esc(row.id)}" data-day="${day}" aria-label="${localTime(group.start)} 겹친 일정 ${group.items.length}개"
+        style="--top:${top}px;--height:${height}px"><span class="overlap-mark">${icon("layers")}</span>
+        <span class="overlap-label">겹친 일정</span><strong>${group.items.length}<span>개</span></strong></button>`;
+      }
+      return group.items
+        .map(({ row, start, end }, index) => {
+          const { top, height } = blockDimensions(start, end, dayEnd);
+          const grip =
+            !row.done && row.startsAt > Date.now() && row.startsAt === start
+              ? '<span class="grip" data-drag="move" title="블록 이동" aria-hidden="true"></span>'
+              : "";
+          const resize =
+            grip && end === getEnd(row) && height >= 24
+              ? '<span class="resize" data-drag="end" title="끝 시각 조정" aria-hidden="true"></span>'
+              : "";
+          const inset =
+            mode === "day" && height >= 34
+              ? `<span class="block-icon">${row.done ? icon("check") : missionIcon(row.preset)}</span>`
+              : "";
+          return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}"
+          style="--top:${top}px;--height:${height}px;--left:${(100 * index) / group.items.length}%;--width:${100 / group.items.length}%">
+        <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}">
+        ${inset}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" ? `–${localTime(end)}` : ""}${row.repeat && mode === "day" ? icon("repeat") : ""}</small></span></button>${grip}${resize}</div>`;
+        })
+        .join("");
     })
     .join("");
+}
+function overlapPage(id, day) {
+  const group = groupsFor(day).find((item) =>
+    item.items.some(({ row }) => row.id === id),
+  );
+  if (!group) return;
+  const rows = group.items.map(({ row }) => scheduleRow(row, "open")).join("");
+  const slot =
+    group.start > Date.now()
+      ? button(
+          `${icon("plus")} 같은 시간에 추가`,
+          "add-at",
+          "secondary",
+          String(group.start),
+        )
+      : "";
+  showPage(
+    "겹친 일정",
+    `<section class="card overlap-list"><p class="section-meta">${dayLabel(day)} · ${localTime(group.start)}</p>
+    ${rows}${slot}</section>`,
+    "overlap",
+  );
+}
+function scheduleRow(event, action) {
+  const caption =
+    action === "use-template"
+      ? `${localTime(event.startsAt)}–${localTime(getEnd(event))}${event.repeat ? ` · ${repeatLabel(event.repeat, dayNames)}` : ""}`
+      : localTime(event.startsAt);
+  return `<button type="button" class="agenda-item schedule-row" data-action="${action}" data-id="${esc(event.id)}">
+    <span class="tone-icon ${presetClass(event.preset)}">${action === "open" && event.done ? icon("check") : missionIcon(event.preset)}</span>
+    <span><strong>${esc(event.title)}</strong><small>${esc(caption)}</small></span>
+    <span class="row-arrow">${icon("next")}</span></button>`;
 }
 function timeGrid() {
   const days = mode === "day" ? [selected] : visibleWeek(selected);
@@ -417,8 +520,8 @@ function renderCalendar(keepScroll = false) {
     <section class="cal-controls" aria-label="캘린더 보기">
       <div class="period"><div><p class="period-note">${periodSubtitle()}</p><h1>${heading()}</h1></div>
       <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}${iconButton("next", "next", "다음 기간")}</div></div>
-      <div class="view-switch" aria-label="보기 전환">${segment}</div></section>
-    ${mode === "day" ? `<div class="day-strip" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>${nextSchedule()}` : ""}
+      <div class="view-switch" role="group" aria-label="보기 전환">${segment}</div></section>
+    ${mode === "day" ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>${nextSchedule()}` : ""}
     ${mode === "month" ? monthGrid() : timeGrid()}
     <div class="calendar-action"><button class="button primary add-schedule" type="button" data-action="add" aria-label="새 일정">${icon("plus")}<span>일정 추가</span></button></div>`;
   const scroller = app.querySelector(".time-scroll");
@@ -747,34 +850,186 @@ function timeOptions(value) {
     )
     .join("");
 }
-function editForm(event, override) {
+const repeatChoices = {
+  once: "한 번만",
+  daily: "매일",
+  weekly: "매주",
+  monthly: "매월",
+};
+const weekOrder = [1, 2, 3, 4, 5, 6, 0];
+
+function repeatFields(event, start) {
+  const rule = event?.repeat;
+  const date = dayKey(start);
+  const days = rule?.weekdays?.length ? rule.weekdays : [weekday(date)];
+  return `
+    ${event?.seriesId ? `<label>수정할 일정<select name="scope"><option value="single">이 일정만</option><option value="future">이 일정과 이후 일정</option></select></label>` : ""}
+    <div class="repeat-fields" data-repeat-fields${event?.seriesId ? " hidden" : ""}>
+      <label>반복<select name="repeatKind">${Object.entries(repeatChoices)
+        .map(
+          ([kind, label]) =>
+            `<option value="${kind}"${(rule?.kind || "once") === kind ? " selected" : ""}>${label}</option>`,
+        )
+        .join("")}</select></label>
+      <fieldset class="weekday-picker" data-repeat-days hidden><legend>반복 요일</legend>
+        <div>${weekOrder.map((day) => `<label><input type="checkbox" name="repeatDay" value="${day}"${days.includes(day) ? " checked" : ""}><span>${dayNames[day]}</span></label>`).join("")}</div>
+      </fieldset>
+      <label data-repeat-end hidden>반복 종료일<input name="repeatUntil" type="date" min="${date}" value="${esc(rule?.until >= date ? rule.until : addDays(date, 27))}"></label>
+      <p class="repeat-preview" data-repeat-preview hidden></p>
+    </div>`;
+}
+function readRepeat(form) {
+  const fields = new FormData(form);
+  const kind = fields.get("repeatKind");
+  if (!kind || kind === "once" || fields.get("scope") === "single") return null;
+  const rule = {
+    kind,
+    until: fields.get("repeatUntil"),
+    weekdays: kind === "weekly" ? fields.getAll("repeatDay").map(Number) : [],
+  };
+  if (kind === "monthly" && fields.get("date")) {
+    const existing = eventFor();
+    const date = fields.get("date");
+    rule.monthDay =
+      existing?.repeat?.monthDay && dayKey(existing.startsAt) === date
+        ? existing.repeat.monthDay
+        : atDay(date).getDate();
+  }
+  return rule;
+}
+function updateRepeatFields(form) {
+  const group = form.querySelector("[data-repeat-fields]");
+  const date = form.elements.date.value;
+  group.hidden = form.elements.scope?.value === "single";
+  const rule = readRepeat(form);
+  form.querySelector("[data-repeat-days]").hidden = rule?.kind !== "weekly";
+  form.querySelector("[data-repeat-end]").hidden = !rule;
+  const end = form.elements.repeatUntil;
+  end.required = Boolean(rule);
+  end.min = date;
+  if (date && (!end.value || end.value < date)) end.value = addDays(date, 27);
+  const preview = form.querySelector("[data-repeat-preview]");
+  preview.hidden = true;
+  if (rule && date) {
+    try {
+      const total = recurringDates(
+        date,
+        end.value,
+        rule.kind,
+        rule.weekdays,
+        rule.monthDay,
+      ).length;
+      preview.textContent = `${repeatLabel(rule, dayNames)} · ${total}회`;
+      preview.hidden = false;
+    } catch {
+      /* Show the validation message when the user saves. */
+    }
+  }
+}
+
+function editForm(event, override, template) {
   eventId = event?.id || "";
   const nearest = Math.ceil((Date.now() + minute) / quarter) * quarter;
   const defaultStart =
     selected > dayKey(nearest) ? dayAtMinute(selected, 540) : nearest;
   const start = event?.startsAt || override || defaultStart;
   const end = event ? getEnd(event) : start + defaultDuration;
-  const preset =
-    Object.hasOwn(presets, event?.preset) || event?.preset === "custom"
-      ? event.preset
-      : "book";
+  const preset = presetClass(event?.preset || "book");
   showPage(
     event ? "일정 수정" : "새 일정",
     `<form id="event-form" class="card form">
+    ${!event && events.length ? button(`${icon("copy")} 기존 일정 불러오기 ${icon("next")}`, "choose-template", "template-entry") : ""}
     <label>일정 이름<input name="title" placeholder="예: 저녁 독서" required maxlength="60" value="${esc(event?.title)}"></label>
     <label>날짜<input name="date" type="date" required value="${dayKey(start)}"></label>
     <div class="fields"><label>시작<select name="start">${timeOptions(localTime(start))}</select></label>
       <label>종료<select name="end">${timeOptions(localTime(end))}</select></label></div>
     <label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
+    ${repeatFields(event, start)}
     <label>사진 조건<select name="preset">${presetOptions(preset)}</select></label>
     <p class="preset-guide ${presetClass(preset)}" data-preset-guide${preset === "custom" ? " hidden" : ""}><span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span></p>
     <div class="custom-fields" data-custom${preset === "custom" ? "" : " hidden"}><label>촬영 안내<input name="instruction" maxlength="160" placeholder="예: 물컵을 찍어 주세요" value="${esc(event?.instruction)}"></label><label>AI가 확인할 장면 (영어)<textarea name="question" maxlength="240" placeholder="A glass filled with water">${esc(event?.question)}</textarea></label></div>
     <footer class="form-actions">${event ? button("삭제", "remove", "text danger") : ""}<button class="button primary" type="submit">저장</button></footer>
-    </form>`,
+    </form><dialog class="template-sheet" id="template-sheet" aria-labelledby="template-title"></dialog>`,
     "editor",
   );
+  const form = app.querySelector("#event-form");
+  if (template) applyTemplate(form, template);
+  updateRepeatFields(form);
 }
-function saveForm(form) {
+function updatePresetGuide(form) {
+  const preset = form.elements.preset.value;
+  const guide = form.querySelector("[data-preset-guide]");
+  form.querySelector("[data-custom]").hidden = preset !== "custom";
+  guide.hidden = preset === "custom";
+  guide.className = `preset-guide ${presetClass(preset)}`;
+  guide.innerHTML = `<span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span>`;
+}
+function applyTemplate(form, event) {
+  for (const [field, value] of [
+    ["start", localTime(event.startsAt)],
+    ["end", localTime(getEnd(event))],
+  ]) {
+    const select = form.elements[field];
+    if (![...select.options].some((item) => item.value === value))
+      select.add(new Option(value));
+    select.value = value;
+  }
+  form.elements.title.value = event.title;
+  form.elements.preset.value = presetClass(event.preset);
+  form.elements.overnight.checked =
+    dayKey(getEnd(event)) !== dayKey(event.startsAt);
+  form.elements.instruction.value =
+    event.preset === "custom" ? event.instruction : "";
+  form.elements.question.value =
+    event.preset === "custom" ? event.question : "";
+  updatePresetGuide(form);
+}
+function chooseTemplate() {
+  const seen = new Set();
+  const now = Date.now();
+  // Prefer previously used schedules; a series appears once even if it has many future slots.
+  const recent = [...events]
+    .sort((a, b) => {
+      const usedA = a.startsAt <= now;
+      const usedB = b.startsAt <= now;
+      if (usedA !== usedB) return usedA ? -1 : 1;
+      return usedA ? b.startsAt - a.startsAt : a.startsAt - b.startsAt;
+    })
+    .filter((event) => {
+      const signature = JSON.stringify([
+        event.title,
+        localTime(event.startsAt),
+        localTime(getEnd(event)),
+        event.preset,
+        event.instruction,
+        event.question,
+      ]);
+      if (seen.has(signature)) return false;
+      seen.add(signature);
+      return true;
+    });
+  const dialog = app.querySelector("#template-sheet");
+  dialog.innerHTML = `<header class="sheet-head"><h2 id="template-title">기존 일정 불러오기</h2>${iconButton("close", "close-template", "닫기")}</header>
+    <label class="sheet-search">일정 검색<input id="template-search" type="search" placeholder="일정 이름" autocomplete="off"></label>
+    <div class="sheet-rows">${recent.map((event) => scheduleRow(event, "use-template")).join("")}<p id="template-empty" hidden>찾는 일정이 없어요.</p></div>`;
+  dialog.showModal();
+}
+function duplicateEvent(event) {
+  if (!event) return;
+  const now = Date.now();
+  const baseDay = dayKey(event.startsAt);
+  const todayAt = dayAtMinute(today(), minuteOfDay(event.startsAt));
+  const start =
+    event.startsAt > now
+      ? event.startsAt
+      : todayAt > now && baseDay !== today()
+        ? todayAt
+        : dayAtMinute(addDays(today(), 1), minuteOfDay(event.startsAt));
+  editForm(null, start, event);
+}
+async function saveForm(form) {
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
   const fields = new FormData(form);
   const title = fields.get("title").trim();
   const date = fields.get("date");
@@ -807,7 +1062,40 @@ function saveForm(form) {
     endsAt - startsAt > 24 * 60 * minute
   )
     return toast("종료는 시작보다 늦게, 24시간 안으로 설정해 주세요.");
-  const error = mutate("save", {
+  const repeat = readRepeat(form);
+  let occurrences;
+  if (repeat) {
+    try {
+      occurrences = recurringDates(
+        date,
+        repeat.until,
+        repeat.kind,
+        repeat.weekdays,
+        repeat.monthDay,
+      ).map((day) => ({
+        startsAt: Date.parse(`${day}T${fields.get("start")}`),
+        endsAt: Date.parse(
+          `${fields.has("overnight") ? addDays(day, 1) : day}T${fields.get("end")}`,
+        ),
+      }));
+    } catch (error) {
+      return toast(error.message);
+    }
+    if (
+      occurrences.some(
+        (row) =>
+          !Number.isFinite(row.startsAt) ||
+          !Number.isFinite(row.endsAt) ||
+          row.endsAt <= row.startsAt ||
+          row.endsAt - row.startsAt > 24 * 60 * minute,
+      )
+    )
+      return toast("반복 일정의 시작과 종료 시각을 확인해 주세요.");
+    startsAt = occurrences[0].startsAt;
+    endsAt = occurrences[0].endsAt;
+  }
+  submit.disabled = true;
+  const error = await mutate("save", {
     id: eventId,
     title,
     startsAt,
@@ -815,10 +1103,15 @@ function saveForm(form) {
     preset,
     instruction,
     question,
+    repeat,
+    occurrences,
+    following: fields.get("scope") === "future",
   });
+  submit.disabled = false;
   if (error) return toast(error);
   refreshEvents();
-  openCalendar(dayKey(startsAt));
+  if (form.isConnected) openCalendar(dayKey(startsAt));
+  if (repeat) toast(`반복 일정 ${occurrences.length}회를 저장했어요.`);
 }
 
 function canSnooze(event, usage = snoozeUsage()) {
@@ -863,9 +1156,9 @@ function renderMission() {
     (pending && !event.done
       ? `${localTime(event.dueAt)}부터 촬영할 수 있어요.`
       : "");
-  const edit =
-    !locked && !event.done && !busy
-      ? iconButton("more", "edit", "일정 수정")
+  const tools =
+    !locked && !busy
+      ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("more", "edit", "일정 수정")}</div>`
       : "";
   const controls = event.done
     ? ""
@@ -873,17 +1166,18 @@ function renderMission() {
     <button type="button" class="button primary" data-action="photo"${busy || pending ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
     <button type="button" class="button secondary" data-action="snooze"${canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
   app.dataset.screen = "mission";
-  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${edit}</header>
+  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${tools}</header>
     <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
       <div class="mission-content">
         <div class="mission-art">${
           photoPreview
             ? `<img class="photo-preview" alt="촬영한 사진" src="${esc(photoPreview)}">`
-            : `<span class="mission-emblem">${event.done ? icon("check") : locked ? icon("lock") : missionIcon(event.preset)}</span>`
+            : `<span class="mission-emblem">${event.done ? icon("check") : locked ? icon("lock") : missionIcon(event.preset)}<span class="emblem-spark" aria-hidden="true">${icon("spark")}</span></span>`
         }</div>
         <div class="mission-inner">
           <div class="mission-time">${icon("clock")}${localTime(event.startsAt)} – ${localTime(getEnd(event))}</div>
           <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진 미션을 완료했어요." : esc(event.instruction)}</p>
+      ${event.repeat ? `<p class="mission-repeat">${icon("repeat")}${repeatLabel(event.repeat, dayNames)}</p>` : ""}
           <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
         </div>
       </div>${controls}</section>`;
@@ -903,34 +1197,23 @@ function renderMission() {
   }
 }
 async function snooze() {
-  const id = eventId;
-  if (!android && navigator.locks) {
-    try {
-      await navigator.locks.request("hankan-calendar", () => {
-        loadBrowserState(localStorage.getItem(key));
-        refreshEvents();
-        if (eventId === id && screen === "mission") snoozeCurrent();
-      });
-    } catch {
-      toast("미루기를 저장하지 못했어요.");
-    }
-    return;
-  }
-  snoozeCurrent();
-}
-function snoozeCurrent() {
   const event = eventFor();
   if (!event || !canSnooze(event)) {
     if (event) renderMission();
     return;
   }
-  const error = mutate("snooze", event.id);
-  if (error) return toast(error);
-  clearPhoto();
+  const error = await mutate("snooze", event.id);
   refreshEvents();
-  const next = eventFor().dueAt;
-  openCalendar();
-  toast(`${localTime(next)}에 다시 알려드릴게요.`);
+  if (error) {
+    if (screen === "mission" && eventId === event.id) renderMission();
+    return toast(error);
+  }
+  if (screen === "mission" && eventId === event.id) {
+    clearPhoto();
+    openCalendar();
+  }
+  const next = eventFor(event.id)?.dueAt;
+  if (next) toast(`${localTime(next)}에 다시 알려드릴게요.`);
 }
 async function readPhoto(blob, id, jpeg) {
   if (screen !== "mission" || id !== eventId || eventFor()?.done) return;
@@ -965,7 +1248,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.5.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.6.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
@@ -975,8 +1258,9 @@ async function readPhoto(blob, id, jpeg) {
     }
     if (photoJob !== job || eventId !== id || screen !== "mission") return;
     if (verified) {
-      const error = mutate("complete", id);
+      const error = await mutate("complete", id);
       if (error) throw new Error(error);
+      if (photoJob !== job || eventId !== id || screen !== "mission") return;
       clearPhoto();
       refreshEvents();
       if (usingFallback) toast("기기에서 사진을 확인했어요.");
@@ -1054,6 +1338,11 @@ window.turnRefreshPermissions = () => {
 window.turnBack = () => {
   if (routeGate()) return true;
   if (screen === "calendar") return false;
+  const dialog = app.querySelector("#template-sheet[open]");
+  if (dialog) {
+    dialog.close();
+    return true;
+  }
   clearPhoto();
   if (screen === "import" || screen === "openai" || screen === "cost")
     settingsPage();
@@ -1099,7 +1388,9 @@ async function previewCalendar(data) {
     toast(".ics 캘린더 파일을 확인해 주세요.");
   }
 }
-function saveImport(form) {
+async function saveImport(form) {
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
   const fields = new FormData(form);
   const rows = fields
     .getAll("row")
@@ -1110,13 +1401,21 @@ function saveImport(form) {
   const [, instruction, question] = presets[preset];
   let count = 0;
   let error = "";
+  submit.disabled = true;
   for (const row of rows) {
-    error = mutate("save", { ...row, id: "", preset, instruction, question });
+    error = await mutate("save", {
+      ...row,
+      id: "",
+      preset,
+      instruction,
+      question,
+    });
     if (error) break;
     count++;
   }
+  submit.disabled = false;
   refreshEvents();
-  if (count) openCalendar(dayKey(rows[0].startsAt));
+  if (count && form.isConnected) openCalendar(dayKey(rows[0].startsAt));
   if (error) return toast(count ? `${count}개 추가했어요. ${error}` : error);
   toast(`${count}개 일정을 추가했어요.`);
 }
@@ -1195,7 +1494,7 @@ app.addEventListener("pointermove", (event) => {
   drag.moved ||= Math.abs(event.clientY - anchorY) >= 5 || dx !== 0;
   if (drag.moved) drag.block.classList.add("dragging");
 });
-function endDrag(event) {
+async function endDrag(event) {
   if (!drag || drag.pointer !== event.pointerId) return;
   const { row, block, startsAt, endsAt, moved } = drag;
   drag = undefined;
@@ -1212,16 +1511,27 @@ function endDrag(event) {
     (startsAt === row.startsAt && endsAt === getEnd(row))
   )
     return;
-  const error = mutate("save", { ...row, startsAt, endsAt });
+  const { id, title, instruction, question, preset } = row;
+  const error = await mutate("save", {
+    id,
+    title,
+    instruction,
+    question,
+    preset,
+    startsAt,
+    endsAt,
+  });
   if (error) return toast(error);
   refreshEvents();
-  selected = dayKey(startsAt);
-  renderCalendar(true);
+  if (screen === "calendar") {
+    selected = dayKey(startsAt);
+    renderCalendar(true);
+  }
 }
 app.addEventListener("pointerup", endDrag);
 app.addEventListener("pointercancel", endDrag);
 
-app.addEventListener("click", (event) => {
+app.addEventListener("click", async (event) => {
   if (suppressOpen && event.target.closest("[data-column]")) return;
   const target = event.target.closest("button[data-action]");
   if (!target) {
@@ -1281,13 +1591,34 @@ app.addEventListener("click", (event) => {
     }
   }
   if (action === "add") editForm();
+  if (action === "add-at") editForm(null, Number(id));
+  if (action === "overlap") overlapPage(id, target.dataset.day);
   if (action === "edit") editForm(eventFor());
+  if (action === "duplicate") duplicateEvent(eventFor());
+  if (action === "choose-template") chooseTemplate();
+  if (action === "close-template")
+    app.querySelector("#template-sheet")?.close();
+  if (action === "use-template") {
+    const template = eventFor(id);
+    if (!template) return;
+    applyTemplate(app.querySelector("#event-form"), template);
+    app.querySelector("#template-sheet")?.close();
+  }
   if (action === "open") openMission(id);
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();
   if (action === "snooze") snooze();
-  if (action === "remove" && window.confirm("이 일정을 삭제할까요?")) {
-    const error = mutate("remove", eventId);
+  if (action === "remove") {
+    const following = target.form?.elements.scope?.value === "future";
+    if (
+      !window.confirm(
+        following
+          ? "이 일정과 이후 반복 일정을 삭제할까요?"
+          : "이 일정을 삭제할까요?",
+      )
+    )
+      return;
+    const error = await mutate(following ? "removeFuture" : "remove", eventId);
     if (error) return toast(error);
     refreshEvents();
     openCalendar();
@@ -1295,13 +1626,14 @@ app.addEventListener("click", (event) => {
 });
 app.addEventListener("change", ({ target }) => {
   if (target.id === "cost-month") costPage(target.value);
-  if (target.name === "preset" && target.form?.id === "event-form") {
-    const preset = target.value;
-    const guide = target.form.querySelector("[data-preset-guide]");
-    target.form.querySelector("[data-custom]").hidden = preset !== "custom";
-    guide.hidden = preset === "custom";
-    guide.className = `preset-guide ${presetClass(preset)}`;
-    guide.innerHTML = `<span class="tone-icon">${missionIcon(preset)}</span><span>${esc(presets[preset]?.[1])}</span>`;
+  if (target.form?.id === "event-form") {
+    if (target.name === "preset") updatePresetGuide(target.form);
+    if (
+      ["date", "scope", "repeatKind", "repeatUntil", "repeatDay"].includes(
+        target.name,
+      )
+    )
+      updateRepeatFields(target.form);
   }
   if (target.name === "start" && target.form?.id === "event-form") {
     const end = target.form.elements.end;
@@ -1313,6 +1645,17 @@ app.addEventListener("change", ({ target }) => {
       overnight.checked = next >= 1440;
     }
   }
+});
+app.addEventListener("input", ({ target }) => {
+  if (target.id !== "template-search") return;
+  const query = target.value.trim().toLocaleLowerCase("ko-KR");
+  const sheet = target.closest("dialog");
+  let matches = 0;
+  for (const row of sheet.querySelectorAll("[data-action=use-template]")) {
+    row.hidden = !row.textContent.toLocaleLowerCase("ko-KR").includes(query);
+    if (!row.hidden) matches++;
+  }
+  sheet.querySelector("#template-empty").hidden = matches > 0;
 });
 app.addEventListener("submit", (event) => {
   event.preventDefault();

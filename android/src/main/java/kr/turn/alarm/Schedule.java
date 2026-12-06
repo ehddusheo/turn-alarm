@@ -15,10 +15,18 @@ import org.json.JSONObject;
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 final class Schedule {
     private static final int DEFAULT_DAILY_SNOOZES = 2;
+    private static final int MAX_SERIES_OCCURRENCES = 730;
+    // Keep a rolling set of pending platform alarms as long series come due.
+    private static final int MAX_ARMED_ALARMS = 128;
     static final long TEN_MINUTES = 600_000L;
     static final long LATE_WINDOW = TEN_MINUTES;
     static final String FIRE = "kr.turn.alarm.FIRE";
@@ -74,6 +82,33 @@ final class Schedule {
         return preferences(context).edit().putString("events", events.toString()).commit();
     }
 
+    private static boolean followsSeries(JSONObject row, JSONObject anchor) {
+        if (anchor == null || row.optBoolean("done")) return false;
+        String seriesId = anchor.optString("seriesId");
+        return !seriesId.isEmpty() && seriesId.equals(row.optString("seriesId"))
+                && row.optLong("seriesAt", row.optLong("startsAt"))
+                >= anchor.optLong("seriesAt", anchor.optLong("startsAt"));
+    }
+
+    private static JSONArray retainEvents(JSONArray events, JSONObject anchor, boolean following,
+                                          boolean keepAnchor, List<String> removed) {
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject row = events.optJSONObject(i);
+            if (row == null) continue;
+            if (row == anchor ? !keepAnchor : following && followsSeries(row, anchor)) {
+                removed.add(row.optString("id"));
+            } else {
+                kept.put(row);
+            }
+        }
+        return kept;
+    }
+
+    private static boolean validSlot(long start, long end) {
+        return start > 0 && end > start && end - start <= 86_400_000L;
+    }
+
     static String edit(Context context, String raw) {
         synchronized (LOCK) {
             try {
@@ -82,29 +117,59 @@ final class Schedule {
                 String title = input.optString("title").trim();
                 String instruction = input.optString("instruction").trim();
                 String question = input.optString("question").trim();
-                long start = input.optLong("startsAt");
-                long end = input.optLong("endsAt", start + 2_700_000L);
-                if (end <= start || end - start > 86_400_000L) return "일정 시간은 24시간 이내로 설정해 주세요.";
+                String preset = input.optString("preset", "custom");
                 if (title.isEmpty() || title.length() > 60 || instruction.isEmpty() || instruction.length() > 160
-                        || question.isEmpty() || question.length() > 240 || start <= 0) return "일정과 사진 조건을 확인해 주세요.";
+                        || question.isEmpty() || question.length() > 240) return "일정과 사진 조건을 확인해 주세요.";
                 JSONArray events = read(context);
                 JSONObject current = id.isEmpty() ? null : eventIn(events, id);
                 if (!id.isEmpty() && current == null) return "일정을 찾을 수 없어요.";
                 if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
                 if (current != null && current.optBoolean("done")) return "완료한 일정은 수정할 수 없어요.";
-                boolean reschedule = current == null || current.optLong("startsAt") != start;
-                if (reschedule && start < System.currentTimeMillis()) return "지금보다 이후 시각을 선택해 주세요.";
-                if (current == null) {
-                    id = UUID.randomUUID().toString();
-                    current = new JSONObject().put("id", id);
-                    events.put(current);
+
+                JSONObject repeat = input.optJSONObject("repeat");
+                JSONArray slots = input.optJSONArray("occurrences");
+                if (repeat != null) {
+                    String kind = repeat.optString("kind");
+                    if (!(kind.equals("daily") || kind.equals("weekly") || kind.equals("monthly"))
+                            || slots == null || slots.length() == 0 || slots.length() > MAX_SERIES_OCCURRENCES) {
+                        return "반복 일정과 종료일을 확인해 주세요.";
+                    }
+                } else slots = new JSONArray().put(input);
+                boolean following = current != null && input.optBoolean("following");
+                List<String> removed = new ArrayList<>();
+                if (following) events = retainEvents(events, current, true, true, removed);
+                String seriesId = repeat == null ? "" : current == null ? "" : current.optString("seriesId");
+                if (repeat != null && seriesId.isEmpty()) seriesId = UUID.randomUUID().toString();
+                long now = System.currentTimeMillis();
+                long previousStart = 0;
+                for (int i = 0; i < slots.length(); i++) {
+                    JSONObject slot = slots.getJSONObject(i);
+                    long start = slot.optLong("startsAt");
+                    long end = slot.optLong("endsAt", start + 2_700_000L);
+                    if (!validSlot(start, end) || start <= previousStart)
+                        return "일정 시간은 24시간 이내로 설정해 주세요.";
+                    previousStart = start;
+                    JSONObject row = i == 0 ? current : null;
+                    boolean reschedule = row == null || row.optLong("startsAt") != start;
+                    if (reschedule && start < now) return "지금보다 이후 시각을 선택해 주세요.";
+                    if (row == null) {
+                        row = new JSONObject().put("id", UUID.randomUUID().toString());
+                        events.put(row);
+                    }
+                    row.put("title", title).put("instruction", instruction).put("question", question)
+                            .put("preset", preset).put("startsAt", start).put("endsAt", end);
+                    if (reschedule) row.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
+                    if (repeat != null) row.put("seriesId", seriesId).put("seriesAt", start).put("repeat", repeat);
+                    else if (following) {
+                        row.remove("seriesId");
+                        row.remove("seriesAt");
+                        row.remove("repeat");
+                    }
                 }
-                current.put("title", title).put("instruction", instruction).put("question", question)
-                        .put("preset", input.optString("preset", "custom")).put("startsAt", start).put("endsAt", end);
-                if (reschedule) current.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
                 if (!write(context, events)) return "일정을 저장하지 못했어요.";
-                if (reschedule) cancelNotification(context, id);
-                arm(context, current);
+                for (String removedId : removed) cancel(context, removedId);
+                if (current != null && current.optLong("notifiedAt") == 0) cancelNotification(context, id);
+                rearmLocked(context, events);
                 return "";
             } catch (JSONException error) { return "일정을 저장하지 못했어요."; }
         }
@@ -167,7 +232,7 @@ final class Schedule {
                 if (!prefs.edit().putString("events", events.toString()).putString("snooze_days", days.toString()).commit())
                     return "미루기를 저장하지 못했어요.";
                 cancelNotification(context, id);
-                arm(context, event);
+                rearmLocked(context, events);
                 return "";
             } catch (JSONException error) { return "미루기를 저장하지 못했어요."; }
         }
@@ -182,22 +247,23 @@ final class Schedule {
                 event.put("done", true);
                 if (!write(context, events)) return "사진 판독 결과를 저장하지 못했어요.";
                 cancel(context, id);
+                rearmLocked(context, events);
                 return "";
             } catch (JSONException error) { return "사진 판독 결과를 저장하지 못했어요."; }
         }
     }
 
-    static String remove(Context context, String id) {
+    static String remove(Context context, String id, boolean following) {
         synchronized (LOCK) {
             JSONArray events = read(context);
             if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
-            JSONArray remaining = new JSONArray();
-            for (int i = 0; i < events.length(); i++) {
-                JSONObject event = events.optJSONObject(i);
-                if (event != null && !id.equals(event.optString("id"))) remaining.put(event);
-            }
+            JSONObject anchor = eventIn(events, id);
+            if (anchor == null) return "일정을 찾을 수 없어요.";
+            List<String> removed = new ArrayList<>();
+            JSONArray remaining = retainEvents(events, anchor, following, false, removed);
             if (!write(context, remaining)) return "일정을 삭제하지 못했어요.";
-            cancel(context, id);
+            for (String removedId : removed) cancel(context, removedId);
+            rearmLocked(context, remaining);
             return "";
         }
     }
@@ -237,13 +303,48 @@ final class Schedule {
     }
 
     static void rearm(Context context) {
-        synchronized (LOCK) {
-            JSONArray events = read(context);
-            for (int i = 0; i < events.length(); i++) {
-                JSONObject event = events.optJSONObject(i);
-                if (event != null) arm(context, event);
+        synchronized (LOCK) { rearmLocked(context, read(context), true); }
+    }
+
+    private static void rearmLocked(Context context, JSONArray events) {
+        rearmLocked(context, events, false);
+    }
+
+    private static void rearmLocked(Context context, JSONArray events, boolean force) {
+        if (!exactAllowed(context)) return;
+        long now = System.currentTimeMillis();
+        SharedPreferences prefs = preferences(context);
+        Set<String> previous = prefs.getStringSet("armed_slots", null);
+        List<JSONObject> pending = new ArrayList<>();
+        Set<String> known = new HashSet<>();
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject row = events.optJSONObject(i);
+            if (row == null) continue;
+            if (previous == null) known.add(row.optString("id"));
+            long due = row.optLong("dueAt");
+            if (!row.optBoolean("done") && row.optLong("notifiedAt") == 0 && due > 0
+                    && now - due <= LATE_WINDOW) pending.add(row);
+        }
+        pending.sort(Comparator.comparingLong(row -> row.optLong("dueAt")));
+        Set<String> armed = new HashSet<>();
+        Set<String> activeIds = new HashSet<>();
+        for (int i = 0; i < Math.min(MAX_ARMED_ALARMS, pending.size()); i++) {
+            JSONObject row = pending.get(i);
+            String id = row.optString("id");
+            String slot = id + ":" + row.optLong("dueAt");
+            if (force || previous == null || !previous.contains(slot)) arm(context, row);
+            armed.add(slot);
+            activeIds.add(id);
+        }
+        if (previous != null) {
+            for (String slot : previous) {
+                int separator = slot.indexOf(':');
+                if (separator > 0) known.add(slot.substring(0, separator));
             }
         }
+        for (String id : known)
+            if (!activeIds.contains(id)) cancelAlarm(context, id);
+        if (!armed.equals(previous)) prefs.edit().putStringSet("armed_slots", armed).apply();
     }
 
     static void fire(Context context, String id, long due) {
@@ -256,7 +357,10 @@ final class Schedule {
                     || !AlarmReceiver.notificationsAllowed(context)) return;
             try {
                 event.put("notifiedAt", due);
-                if (write(context, events)) AlarmReceiver.notifyOnce(context, event);
+                if (write(context, events)) {
+                    AlarmReceiver.notifyOnce(context, event);
+                    rearmLocked(context, events);
+                }
             } catch (JSONException ignored) { /* Invalid records do not trigger alarms. */ }
         }
     }
@@ -266,13 +370,17 @@ final class Schedule {
         if (notifications != null) notifications.cancel(id, 1);
     }
 
-    private static void cancel(Context context, String id) {
+    private static void cancelAlarm(Context context, String id) {
         PendingIntent intent = fireIntent(context, id, 0, PendingIntent.FLAG_NO_CREATE);
         if (intent != null) {
             AlarmManager manager = context.getSystemService(AlarmManager.class);
             if (manager != null) manager.cancel(intent);
             intent.cancel();
         }
+    }
+
+    private static void cancel(Context context, String id) {
+        cancelAlarm(context, id);
         cancelNotification(context, id);
     }
 }

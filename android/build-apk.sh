@@ -42,7 +42,7 @@ fi
 find "$build/classes" -name '*.class' -print > "$build/classes.txt"
 JAVA_HOME="$java" "$tools/d8" --lib "$platform" --min-api 26 --output "$build/dex" @"$build/classes.txt"
 cp "$site/index.html" "$site/turn.css" "$site/turn.js" "$site/vision.js" \
-  "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$build/assets/"
+  "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$site/schedule-pattern.js" "$build/assets/"
 cp -R "$site/vendor" "$site/licenses" "$site/fonts" "$build/assets/"
 cp "$site/ai/v1/runtime/transformers.min.js" "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.mjs" \
   "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.wasm" "$build/assets/ai/v1/runtime/"
