@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.9.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.10.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -244,7 +244,7 @@ async function mutate(method, payload) {
 }
 function mutateBrowser(method, payload) {
   const previous = browserState();
-  if (method === "save" && payload.placement) {
+  if (method === "save" && payload.placement && payload.placement !== "shape") {
     const source = eventFor(payload.id);
     const { placement, startsAt } = payload;
     if (!source) return "일정을 찾을 수 없어요.";
@@ -258,7 +258,10 @@ function mutateBrowser(method, payload) {
     payload = { id: placement === "copy" ? "" : source.id, title, instruction, question, preset, autoMission, startsAt: start, endsAt: end };
   }
   const event = eventFor(method === "save" ? payload.id : payload);
-  if (method === "save") {
+  if (method === "save" && payload.placement === "shape") {
+    const error = reshapeBrowser(payload);
+    if (error) return error;
+  } else if (method === "save") {
     if (payload.id && (!event || event.done)) return "일정을 수정할 수 없어요.";
     const {
       occurrences,
@@ -332,6 +335,41 @@ function mutateBrowser(method, payload) {
   return "";
 }
 
+function reshapeBrowser({ members, slots }) {
+  const originals = new Map();
+  for (const item of members) {
+    const row = eventFor(item.id);
+    if (originals.has(item.id) || !movable(row) || row.startsAt !== item.startsAt || getEnd(row) !== item.endsAt)
+      return "일정이 달라졌어요. 다시 선택해 주세요.";
+    originals.set(item.id, row);
+  }
+  const first = originals.values().next().value;
+  if (!first || !slots.length || members.length > 7 || slots.length > 7)
+    return "일정을 확인해 주세요.";
+  const { title, preset, instruction, question, autoMission } = first;
+  const shapeId = first.shapeId || (slots.length > 1 ? first.id : undefined);
+  if ([...originals.values()].slice(1).some((row) => !shapeId || row.shapeId !== shapeId))
+    return "일정을 다시 선택해 주세요.";
+  const next = [];
+  const used = new Set();
+  let previousStart = 0;
+  for (const { id, startsAt, endsAt } of slots) {
+    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || startsAt <= Date.now() ||
+        startsAt <= previousStart || endsAt <= startsAt || endsAt - startsAt > 24 * 60 * minute)
+      return "지금 이후의 유효한 시간을 선택해 주세요.";
+    previousStart = startsAt;
+    const row = id ? originals.get(id) : { id: crypto.randomUUID(), title, preset, instruction, question, autoMission };
+    if (!row || used.has(row.id)) return "일정을 다시 선택해 주세요.";
+    used.add(row.id);
+    next.push({
+      ...row, startsAt, endsAt, shapeId,
+      ...(row.startsAt !== startsAt ? { dueAt: startsAt, snoozes: 0, notifiedAt: 0 } : {}),
+    });
+  }
+  browserEvents = browserEvents.filter((row) => !originals.has(row.id)).concat(next);
+  return "";
+}
+
 function visibleWeek(key) {
   const monday = addDays(key, -((weekday(key) + 6) % 7));
   return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
@@ -401,9 +439,48 @@ function blockDimensions(start, end, dayEnd) {
     height: Math.max(13, ((endMin - startMin) * hourHeight) / 60 - 1),
   };
 }
-function blockMarkup(day) {
+function weekShapes(days, groups) {
+  const shapes = new Map();
+  const runs = new Map();
+  for (const [index, day] of days.entries()) {
+    const midnight = +atDay(addDays(day, 1));
+    for (const group of groups.get(day)) {
+      const { row, start, end } = group.items[0];
+      if (!row.shapeId || group.items.length !== 1 || start !== row.startsAt || end !== getEnd(row)) continue;
+      const signature = JSON.stringify([
+        row.shapeId, row.title, row.preset, row.instruction, row.question,
+        minuteOfDay(start), end === midnight ? 1440 : minuteOfDay(end), movable(row),
+      ]);
+      let run = runs.get(signature);
+      if (run?.index !== index - 1) run = { members: [] };
+      run.index = index;
+      run.members.push(row.id);
+      runs.set(signature, run);
+      shapes.set(row.id, run.members);
+    }
+  }
+  return shapes;
+}
+
+function blockHandles(row, start, end) {
+  if (!movable(row)) return "";
+  const north = start === row.startsAt;
+  const south = end === getEnd(row);
+  const sides = mode === "week" && north && south;
+  const directions = [
+    [north, "n", "시작 시각 조정"], [south, "s", "종료 시각 조정"],
+    [sides, "w", "왼쪽 날짜 조정"], [sides, "e", "오른쪽 날짜 조정"],
+    [sides, "nw", "왼쪽 위 모서리 조정"], [sides, "ne", "오른쪽 위 모서리 조정"],
+    [sides, "sw", "왼쪽 아래 모서리 조정"], [sides, "se", "오른쪽 아래 모서리 조정"],
+  ];
+  return directions.filter(([visible]) => visible).map(([, direction, label]) =>
+    `<span class="block-handle ${direction}" data-drag="${direction}" title="${label}" aria-hidden="true"></span>`,
+  ).join("");
+}
+
+function blockMarkup(day, groups, shapes) {
   const dayEnd = +atDay(addDays(day, 1));
-  return groupsFor(day)
+  return groups
     .map((group) => {
       if (group.items.length > (mode === "week" ? 1 : 2)) {
         const { row } = group.items[0];
@@ -415,23 +492,17 @@ function blockMarkup(day) {
       }
       return group.items
         .map(({ row, start, end }, index) => {
+          const members = shapes.get(row.id) || [row.id];
+          if (members[0] !== row.id) return "";
           const { top, height } = blockDimensions(start, end, dayEnd);
-          const grip =
-            movable(row) && row.startsAt === start
-              ? '<span class="grip" data-drag="move" title="블록 이동" aria-hidden="true"></span>'
-              : "";
-          const resize =
-            movable(row) && end === getEnd(row) && height >= 24
-              ? '<span class="resize" data-drag="end" title="끝 시각 조정" aria-hidden="true"></span>'
-              : "";
           const inset =
             mode === "day" && height >= 34
               ? `<span class="block-icon">${row.done ? icon("check") : missionIcon(row.preset)}</span>`
               : "";
-          return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}"
-          style="--top:${top}px;--height:${height}px;--left:${(100 * index) / group.items.length}%;--width:${100 / group.items.length}%">
-        <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}">
-        ${inset}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" ? `–${localTime(end)}` : ""}${row.repeat && mode === "day" ? icon("repeat") : ""}</small></span></button>${grip}${resize}</div>`;
+          return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}" data-members="${esc(JSON.stringify(members))}"
+          style="--top:${top}px;--height:${height}px;--left:${(100 * index) / group.items.length}%;--width:${(100 * members.length) / group.items.length}%">
+        <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}${members.length > 1 ? ` ${members.length}일` : ""}">
+        ${inset}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" || members.length > 1 ? `–${localTime(end)}` : ""}${row.repeat && mode === "day" ? icon("repeat") : ""}</small></span></button>${blockHandles(row, start, end)}</div>`;
         })
         .join("");
     })
@@ -530,6 +601,8 @@ function scheduleRow(event, action) {
 }
 function timeGrid() {
   const days = mode === "day" ? [selected] : visibleWeek(selected);
+  const groups = new Map(days.map((day) => [day, groupsFor(day)]));
+  const shapes = mode === "week" ? weekShapes(days, groups) : new Map();
   const heads =
     mode === "week"
       ? `<div class="time-days"><span></span>${days.map(dayButton).join("")}</div>`
@@ -540,7 +613,7 @@ function timeGrid() {
         day === today()
           ? `<span class="now-line" style="top:${(minuteOfDay(Date.now()) * hourHeight) / 60}px"></span>`
           : "";
-      return `<div class="time-column${day === today() ? " today-column" : ""}" data-column="${day}">${now}${blockMarkup(day)}</div>`;
+      return `<div class="time-column${day === today() ? " today-column" : ""}" data-column="${day}">${now}${blockMarkup(day, groups.get(day), shapes)}</div>`;
     })
     .join("");
   const times = Array.from(
@@ -1137,7 +1210,7 @@ function updateRecommendation(form) {
   draft.timer = setTimeout(async () => {
     let scene;
     try {
-      const { recommendScene } = await import("./vision.js?v=1.9.0");
+      const { recommendScene } = await import("./vision.js?v=1.10.0");
       if (!form.isConnected || draft !== form.missionDraft || ticket !== draft.ticket) return;
       scene = await recommendScene(title);
     } catch {
@@ -1432,7 +1505,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.9.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.10.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;
@@ -1640,9 +1713,18 @@ function pressTarget(target) {
     target.closest("[data-block]")?.querySelector(".block-open");
 }
 
-function openPressActions(target) {
+function pressedEventId(target, x) {
+  const block = target.closest("[data-block]");
+  if (!block) return target.dataset.id;
+  const ids = JSON.parse(block.dataset.members);
+  const rect = block.getBoundingClientRect();
+  const index = clamp(Math.floor((x - rect.left) * ids.length / rect.width), 0, ids.length - 1);
+  return ids[index];
+}
+
+function openPressActions(target, x) {
   if (target.dataset.action === "overlap") overlapSheet(target.dataset.id, target.dataset.day);
-  else showScheduleActions(target.dataset.id);
+  else showScheduleActions(pressedEventId(target, x));
 }
 
 function beginPlacement(kind, id) {
@@ -1659,12 +1741,12 @@ function cancelPlacement() {
   renderCalendar(true);
 }
 
-async function savePlacement(kind, id, startsAt, endsAt) {
+async function savePlacement(kind, id, startsAt) {
   if (layoutPending || routeGate()) return;
   if (startsAt <= Date.now()) return toast("지금보다 이후 시간 칸을 골라 주세요.");
   if (kind === "move" && startsAt === eventFor(id)?.startsAt) return cancelPlacement();
   layoutPending = true;
-  const error = await mutate("save", { placement: kind, id, startsAt, endsAt });
+  const error = await mutate("save", { placement: kind, id, startsAt });
   layoutPending = false;
   if (error) return toast(error);
   placement = undefined;
@@ -1673,7 +1755,7 @@ async function savePlacement(kind, id, startsAt, endsAt) {
     selected = dayKey(startsAt);
     renderCalendar(true);
   }
-  toast(kind === "copy" ? "일정을 복사했어요." : kind === "resize" ? "종료 시각을 바꿨어요." : "일정을 옮겼어요.");
+  toast(kind === "copy" ? "일정을 복사했어요." : "일정을 옮겼어요.");
 }
 
 function slotFromPoint(column, clientY) {
@@ -1694,52 +1776,119 @@ function clearGesture() {
   if (readout) readout.hidden = true;
 }
 
-function previewDrag(state) {
-  const { row, column, x, y, originY, scroll, scrollTop, kind } = state;
-  const scrollDelta = scroll.scrollTop - scrollTop;
-  const delta = (y - originY + scrollDelta) * 60 / hourHeight;
-  let destination = column;
-  if (kind === "move") {
-    destination = state.columns.find((candidate) => {
-      const rect = candidate.getBoundingClientRect();
-      return x >= rect.left && x < rect.right;
-    }) || (x < state.columns[0].getBoundingClientRect().left ? state.columns[0] : state.columns.at(-1));
-    const minutes = Math.max(0, Math.min(1425, Math.round((minuteOfDay(row.startsAt) + delta) / 15) * 15));
-    state.startsAt = dayAtMinute(destination.dataset.column, minutes);
-    state.endsAt = state.startsAt + getEnd(row) - row.startsAt;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const snapMinute = (original, delta) => Math.abs(delta) < 7.5 ? original : Math.round((original + delta) / 15) * 15;
+
+function columnAt(columns, x) {
+  const index = columns.findIndex((column) => x < column.getBoundingClientRect().right);
+  return index < 0 ? columns.length - 1 : index;
+}
+
+function resizeBox(state, delta) {
+  const { edge, columns, original, members } = state;
+  const horizon = columns.length - 1;
+  const shift = columnAt(columns, state.x) - columnAt(columns, state.originX);
+  const width = original.right - original.left;
+  const duration = original.bottom - original.top;
+  let { left, right, top, bottom } = original;
+  if (edge === "move") {
+    left = clamp(left + shift, 0, horizon - width);
+    right = left + width;
+    top = clamp(snapMinute(top, delta), 0, 1440 - duration);
+    bottom = top + duration;
   } else {
-    const midnight = +atDay(addDays(column.dataset.column, 1));
-    const latestEnd = Math.min(midnight, row.startsAt + 24 * 60 * minute);
-    const originalEnd = getEnd(row);
-    const resizeDelta = Math.round(delta / 15) * quarter;
-    state.endsAt = resizeDelta === 0 ? originalEnd : Math.max(row.startsAt + quarter, Math.min(latestEnd, Math.round(originalEnd / quarter) * quarter + resizeDelta));
+    if (edge.includes("w")) left = clamp(left + shift, 0, right);
+    if (edge.includes("e")) right = clamp(right + shift, left, horizon);
+    if (edge.includes("n") && Math.abs(delta) >= 7.5) top = clamp(snapMinute(top, delta), 0, bottom - 15);
+    if (edge.includes("s") && Math.abs(delta) >= 7.5) bottom = clamp(snapMinute(bottom, delta), top + 15, 1440);
   }
-  const day = destination.dataset.column;
+  const slots = columns.slice(left, right + 1).map((column, index) => {
+    const day = column.dataset.column;
+    const id = edge === "move" ? members[index].id : members.find((row) => dayKey(row.startsAt) === day)?.id;
+    return { id: id || "", startsAt: dayAtMinute(day, top), endsAt: dayAtMinute(day, bottom) };
+  });
+  return { slots, column: columns[left] };
+}
+
+function resizeOvernight(state, delta) {
+  const { row, column, columns, edge } = state;
+  let { startsAt } = row;
+  let endsAt = getEnd(row);
+  let destination = column;
+  const shift = Math.round(delta / 15) * quarter;
+  if (edge === "move") {
+    destination = columns[columnAt(columns, state.x)];
+    const duration = endsAt - startsAt;
+    startsAt = dayAtMinute(destination.dataset.column, clamp(snapMinute(minuteOfDay(startsAt), delta), 0, 1425));
+    endsAt = startsAt + duration;
+  } else if (shift && edge === "n") {
+    const startDay = dayKey(startsAt);
+    startsAt = dayAtMinute(startDay, clamp(snapMinute(minuteOfDay(startsAt), delta), 0, 1425));
+    startsAt = Math.max(endsAt - 24 * 60 * minute, Math.min(endsAt - quarter, startsAt));
+  } else if (shift && edge === "s") {
+    const midnight = +atDay(addDays(column.dataset.column, 1));
+    const latest = Math.min(midnight, startsAt + 24 * 60 * minute);
+    endsAt = clamp(Math.round(endsAt / quarter) * quarter + shift, startsAt + quarter, latest);
+  }
+  return { slots: [{ id: row.id, startsAt, endsAt }], column: destination };
+}
+
+function previewDrag(state) {
+  const delta = (state.y - state.originY + state.scroll.scrollTop - state.scrollTop) * 60 / hourHeight;
+  const { slots, column } = state.original ? resizeBox(state, delta) : resizeOvernight(state, delta);
+  state.slots = slots;
+  const { startsAt, endsAt } = slots[0];
+  const day = column.dataset.column;
   const dayStart = +atDay(day);
   const dayEnd = +atDay(addDays(day, 1));
   if (!state.ghost) {
     state.ghost = document.createElement("div");
-    state.ghost.className = `placement-ghost ${presetClass(row.preset)}`;
-    state.ghost.textContent = row.title;
+    state.ghost.className = `placement-ghost ${presetClass(state.row.preset)}`;
+    state.ghost.textContent = state.row.title;
     state.ghost.setAttribute("aria-hidden", "true");
     state.block.classList.add("drag-source");
   }
-  const visibleStart = Math.max(dayStart, state.startsAt);
-  const visibleEnd = Math.min(dayEnd, state.endsAt);
-  const visible = visibleEnd > visibleStart;
-  state.ghost.hidden = !visible;
-  if (visible) {
+  const visibleStart = Math.max(dayStart, startsAt);
+  const visibleEnd = Math.min(dayEnd, endsAt);
+  state.ghost.hidden = visibleEnd <= visibleStart;
+  if (!state.ghost.hidden) {
     const { top, height } = blockDimensions(visibleStart, visibleEnd, dayEnd);
     state.ghost.style.top = `${top}px`;
     state.ghost.style.height = `${height}px`;
-    state.ghost.classList.toggle("past", state.startsAt <= Date.now());
-    if (state.ghost.parentElement !== destination) destination.append(state.ghost);
+    state.ghost.style.setProperty("--span", slots.length);
+    state.ghost.classList.toggle("past", startsAt <= Date.now());
+    if (state.ghost.parentElement !== column) column.append(state.ghost);
   }
   const readout = app.querySelector(".drag-readout");
-  const startDay = dayKey(state.startsAt);
-  const endPrefix = dayKey(state.endsAt) !== startDay ? "다음 날 " : "";
-  readout.textContent = `${monthDay(startDay)} ${dayNames[weekday(startDay)]} · ${localTime(state.startsAt)}–${endPrefix}${localTime(state.endsAt)}`;
+  const firstDay = dayKey(startsAt);
+  const lastDay = dayKey(slots.at(-1).startsAt);
+  const dateText = slots.length > 1 ? `${monthDay(firstDay)}–${monthDay(lastDay)}` : `${monthDay(firstDay)} ${dayNames[weekday(firstDay)]}`;
+  const isMidnight = endsAt === +atDay(addDays(firstDay, 1));
+  const endLabel = isMidnight ? "24:00" : `${dayKey(endsAt) !== firstDay ? "다음 날 " : ""}${localTime(endsAt)}`;
+  readout.textContent = `${dateText} · ${localTime(startsAt)}–${endLabel}`;
   readout.hidden = false;
+}
+
+async function saveShape(state) {
+  const { slots, members, edge } = state;
+  if (layoutPending || routeGate() || !slots?.length) return;
+  if (slots.length === members.length && slots.every((slot, i) =>
+    slot.startsAt === members[i].startsAt && slot.endsAt === getEnd(members[i]),
+  )) return;
+  if (slots[0].startsAt <= Date.now()) return toast("지금보다 이후 시간 칸을 골라 주세요.");
+  layoutPending = true;
+  const error = await mutate("save", {
+    placement: "shape", slots,
+    members: members.map((row) => ({ id: row.id, startsAt: row.startsAt, endsAt: getEnd(row) })),
+  });
+  layoutPending = false;
+  if (error) return toast(error);
+  refreshEvents();
+  if (screen === "calendar") {
+    selected = dayKey(slots[0].startsAt);
+    renderCalendar(true);
+  }
+  toast(edge === "move" ? "일정을 옮겼어요." : "일정 범위를 바꿨어요.");
 }
 
 function autoScrollDrag(state) {
@@ -1762,14 +1911,21 @@ app.addEventListener("pointerdown", (event) => {
   const block = target.closest("[data-block]");
   const column = block?.closest("[data-column]");
   const handle = event.target.closest("[data-drag]");
-  const row = eventFor(target.dataset.id);
-  const kind = handle?.dataset.drag || "move";
-  const canDrag = Boolean(column && movable(row) && (kind === "end" || column.dataset.column === dayKey(row.startsAt)));
+  const members = block ? JSON.parse(block.dataset.members).map((id) => eventFor(id)).filter(Boolean) : [];
+  const row = members[0];
+  const edge = handle?.dataset.drag || "move";
+  const canDrag = Boolean(column && row && members.every(movable) && (edge !== "move" || column.dataset.column === dayKey(row.startsAt)));
   const scroll = column?.closest(".time-scroll");
+  const columns = canDrag ? [...app.querySelectorAll("[data-column]")] : [];
+  const dayEnd = row && +atDay(addDays(dayKey(row.startsAt), 1));
+  const left = columns.indexOf(column);
+  const original = canDrag && getEnd(row) <= dayEnd ? {
+    left, right: left + members.length - 1,
+    top: minuteOfDay(row.startsAt), bottom: getEnd(row) === dayEnd ? 1440 : minuteOfDay(getEnd(row)),
+  } : null;
   const state = {
-    target, block, column, scroll, row, canDrag, kind: kind === "end" ? "resize" : "move",
-    columns: canDrag ? [...app.querySelectorAll("[data-column]")] : [], scrollTop: scroll?.scrollTop,
-    startsAt: row?.startsAt, endsAt: row && getEnd(row),
+    target, block, column, scroll, row, members, canDrag, edge, original, columns,
+    scrollTop: scroll?.scrollTop,
     pointer: event.pointerId, originX: event.clientX, originY: event.clientY,
     immediate: canDrag && (Boolean(handle) || event.pointerType === "mouse"),
   };
@@ -1785,18 +1941,24 @@ app.addEventListener("pointerdown", (event) => {
 
 // Cancel native panning only for a finger that has already held still on a tile.
 app.addEventListener("touchmove", (event) => {
-  if (gesture?.held && gesture.canDrag && event.touches.length === 1 && event.cancelable) event.preventDefault();
+  if (gesture?.canDrag && (gesture.held || gesture.moving) && event.touches.length === 1 && event.cancelable)
+    event.preventDefault();
 }, { passive: false });
 
 app.addEventListener("pointermove", (event) => {
   const state = gesture;
   if (!state || state.pointer !== event.pointerId) return;
-  const distance = Math.hypot(event.clientX - state.originX, event.clientY - state.originY);
+  const dx = Math.abs(event.clientX - state.originX);
+  const dy = Math.abs(event.clientY - state.originY);
+  const distance = Math.hypot(dx, dy);
   if (!state.moving) {
     if (distance < motionThreshold) return;
-    if (!state.held && !state.immediate) return clearGesture();
+    const acrossDays = state.columns.length > 1 && state.edge === "move" && dx > dy * 1.5;
+    if (!state.held && !state.immediate && !acrossDays) return clearGesture();
     if (!state.canDrag) return;
     clearTimeout(state.timer);
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
     state.moving = true;
     state.target.setPointerCapture(event.pointerId);
     state.frame = requestAnimationFrame(() => autoScrollDrag(state));
@@ -1813,11 +1975,10 @@ function endGesture(event) {
   if (event.type !== "pointerup" || (!state.held && !state.moving)) return;
   suppressedPressUntil = performance.now() + 450;
   if (routeGate() || !state.target.isConnected) return;
-  if (!state.moving) return openPressActions(state.target);
+  if (!state.moving) return openPressActions(state.target, event.clientX);
   const bounds = state.scroll.getBoundingClientRect();
   if (event.clientY < bounds.top - 22 || event.clientY > bounds.bottom + 22) return;
-  if (state.startsAt !== state.row.startsAt || state.endsAt !== getEnd(state.row))
-    savePlacement(state.kind, state.row.id, state.startsAt, state.endsAt);
+  saveShape(state);
 }
 app.addEventListener("pointerup", endGesture);
 app.addEventListener("pointercancel", endGesture);
@@ -1828,7 +1989,7 @@ app.addEventListener("contextmenu", (event) => {
   const target = pressTarget(event.target);
   if (!target || screen !== "calendar" || placement) return;
   event.preventDefault();
-  if (!gesture && performance.now() >= suppressedPressUntil && !routeGate()) openPressActions(target);
+  if (!gesture && performance.now() >= suppressedPressUntil && !routeGate()) openPressActions(target, event.clientX);
 });
 
 app.addEventListener("click", async (event) => {
@@ -1846,7 +2007,7 @@ app.addEventListener("click", async (event) => {
   const target = event.target.closest("button[data-action]");
   if (!target) {
     const block = event.target.closest("[data-block]");
-    if (block && screen === "calendar" && !routeGate()) return openSchedule(block.dataset.block);
+    if (block && screen === "calendar" && !routeGate()) return openSchedule(pressedEventId(block.querySelector(".block-open"), event.clientX));
     if (
       !column ||
       event.target.closest("[data-block]") ||
@@ -1929,7 +2090,7 @@ app.addEventListener("click", async (event) => {
     applyTemplate(app.querySelector("#event-form"), template);
     app.querySelector("#template-sheet")?.close();
   }
-  if (action === "open") openSchedule(id);
+  if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
   if (action === "open-mission") openMission(id);
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();

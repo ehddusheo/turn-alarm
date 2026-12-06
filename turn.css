@@ -630,57 +630,62 @@ button.day {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.grip,
-.resize {
+.block {
+  --edge-x: min(12px, 25%);
+  --edge-y: min(11px, 28%);
+}
+.block-handle {
   position: absolute;
   z-index: 1;
+  display: grid;
+  place-items: center;
   touch-action: none;
-  cursor: grab;
 }
-.grip {
-  right: 0;
-  top: 0;
-  width: 17px;
-  height: 21px;
-}
-.grip::after {
+.block-handle::after {
   content: "";
   display: block;
-  width: 5px;
-  height: 6px;
-  margin: 5px auto 0;
-  border-block: 1px solid currentColor;
-  opacity: 0.68;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.54;
+  pointer-events: none;
 }
-.timeline.day .grip {
-  width: 30px;
-  height: 23px;
-}
-.timeline.day .grip::after {
-  width: 10px;
-}
-.week .block:has(.grip) .block-open strong {
-  padding-right: 7px;
-}
-.timeline.day .block:has(.grip) .block-open {
-  padding-right: 25px;
-}
-.resize {
-  bottom: 0;
-  left: 20%;
-  right: 20%;
-  height: 12px;
+.block-handle:is(.n, .s) {
+  inset-inline: var(--edge-x);
+  height: var(--edge-y);
   cursor: ns-resize;
 }
-.resize::after {
-  content: "";
-  display: block;
-  width: 13px;
-  max-width: 84%;
-  margin: 8px auto 0;
-  border-top: 1px solid currentColor;
-  opacity: 0.68;
+.block-handle:is(.n, .s)::after {
+  width: 12px;
+  max-width: 70%;
+  height: 1px;
 }
+.block-handle:is(.w, .e) {
+  inset-block: var(--edge-y);
+  width: var(--edge-x);
+  cursor: ew-resize;
+}
+.block-handle:is(.w, .e)::after {
+  width: 1px;
+  height: 10px;
+  max-height: 70%;
+}
+.block-handle:is(.nw, .ne, .sw, .se) {
+  width: var(--edge-x);
+  height: var(--edge-y);
+}
+.block-handle:is(.nw, .ne, .sw, .se)::after {
+  width: 3px;
+  height: 3px;
+}
+.block-handle:is(.nw, .ne, .n) { top: 0; }
+.block-handle:is(.sw, .se, .s) { bottom: 0; }
+.block-handle:is(.nw, .sw, .w) { left: 0; }
+.block-handle:is(.ne, .se, .e) { right: 0; }
+.block-handle:is(.nw, .se) { cursor: nwse-resize; }
+.block-handle:is(.ne, .sw) { cursor: nesw-resize; }
+.block-handle:hover::after { opacity: 1; }
+.timeline.day .block-handle:is(.n, .s) { inset-inline: 0; }
+.week .block:has(.block-handle.w) .block-open { padding-inline: 5px; }
 .block-open,
 .overlap-block,
 .quick-row .schedule-row {
@@ -697,7 +702,8 @@ button.day {
 .placement-ghost {
   position: absolute;
   z-index: 7;
-  inset-inline: 2px;
+  inset-inline-start: 2px;
+  width: calc(100% * var(--span, 1) - 4px);
   display: grid;
   align-items: center;
   padding-inline: 3px;
@@ -713,6 +719,10 @@ button.day {
 }
 .placement-ghost.past {
   border-color: var(--danger);
+}
+.timeline.day .placement-ghost {
+  inset-inline-start: 5px;
+  width: calc(100% - 10px);
 }
 .drag-readout {
   position: absolute;
@@ -1206,9 +1216,6 @@ input[type="checkbox"] {
   }
   .day-strip {
     gap: 1px;
-  }
-  .grip {
-    width: 13px;
   }
 }
 @media (max-height: 650px) {
