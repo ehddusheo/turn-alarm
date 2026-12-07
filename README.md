@@ -1,6 +1,6 @@
 # 한칸
 
-[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.6/hankan-photo-test.apk)
+[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.7/hankan-photo-test.apk)
 
 갤럭시 테스트 앱에서 알림과 **알람 및 리마인더** 권한을 켭니다. 화면이 꺼져 있어도 예정 시각에 알림을 보내고, 알림을 누르면 해당 일정의 사진 미션이 열립니다. 첫 알림만 소리가 나며 10분 미루기는 모든 일정이 하루 한도를 공유합니다. 미룬 상태에서도 바로 사진을 찍을 수 있고, 미션을 먼저 완료하면 재알림이 취소됩니다. 하루 한도는 기본 2회이며 설정에서 조정할 수 있습니다. 사용 횟수는 기기의 자정에 초기화됩니다. 갤럭시 테스트 앱은 접근성 서비스를 제외한 빌드입니다.
 
