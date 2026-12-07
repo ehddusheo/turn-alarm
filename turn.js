@@ -873,18 +873,24 @@ function openAiPage() {
   );
 }
 async function betaFetch(origin, path, code, payload) {
-  const response = await fetch(`${origin}/beta/${path}`, {
-    method: "POST",
-    credentials: "omit",
-    redirect: "error",
-    headers: {
-      Authorization: `Bearer ${code}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30_000),
-  });
-  return response.json();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const response = await fetch(`${origin}/beta/${path}`, {
+      method: "POST",
+      credentials: "omit",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${code}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function activateWebBeta(code) {
@@ -902,11 +908,34 @@ async function activateWebBeta(code) {
     const result = await betaFetch(origin, "status", code, {});
     if (result.active) {
       webBeta = { origin, code };
-      sessionStorage.setItem("hankan-beta-access", JSON.stringify(webBeta));
+      try {
+        sessionStorage.setItem("hankan-beta-access", JSON.stringify(webBeta));
+      } catch {
+        // The active tab can still verify photos when storage is unavailable.
+      }
     }
     return result;
   } catch {
     return { error: "network" };
+  }
+}
+
+async function connectWebBetaFromLink() {
+  if (android || !location.hash.startsWith("#ai=")) return;
+  const code = location.hash.slice(4);
+  history.replaceState(history.state, "", location.pathname + location.search);
+  showPage(
+    "한칸 AI",
+    '<section class="card settings" role="status">AI 연결 중…</section>',
+    "openai",
+  );
+  const result = await activateWebBeta(code);
+  if (result.active) {
+    if (screen === "openai") openCalendar();
+    toast("한칸 AI를 연결했어요.");
+  } else {
+    if (screen === "openai") settingsPage();
+    toast(openAiError(result.error));
   }
 }
 
@@ -2152,6 +2181,8 @@ app.addEventListener("submit", (event) => {
 });
 refreshEvents();
 openCalendar();
+window.addEventListener("hashchange", connectWebBetaFromLink);
+connectWebBetaFromLink();
 window.turnReadLaunch();
 window.turnReadCamera();
 window.turnReadCalendar();
