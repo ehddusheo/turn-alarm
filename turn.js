@@ -276,14 +276,6 @@ function mutateBrowser(method, payload) {
     const slots = occurrences || [
       { startsAt: payload.startsAt, endsAt: payload.endsAt },
     ];
-    const now = Date.now();
-    if (
-      slots.some(
-        ({ startsAt }, index) =>
-          (index > 0 || startsAt !== event?.startsAt) && startsAt <= now,
-      )
-    )
-      return "지금보다 이후 시각을 선택해 주세요.";
     const seriesId = repeat ? event?.seriesId || crypto.randomUUID() : "";
     if (following)
       browserEvents = browserEvents.filter(
@@ -356,9 +348,9 @@ function reshapeBrowser({ members, slots }) {
   const used = new Set();
   let previousStart = 0;
   for (const { id, startsAt, endsAt } of slots) {
-    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || startsAt <= Date.now() ||
+    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) ||
         startsAt <= previousStart || endsAt <= startsAt || endsAt - startsAt > 24 * 60 * minute)
-      return "지금 이후의 유효한 시간을 선택해 주세요.";
+      return "일정 시간을 확인해 주세요.";
     previousStart = startsAt;
     const row = id ? originals.get(id) : { id: crypto.randomUUID(), title, preset, instruction, question, autoMission };
     if (!row || used.has(row.id)) return "일정을 다시 선택해 주세요.";
@@ -525,7 +517,7 @@ function showScheduleList(day, group) {
   dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
     <div class="sheet-rows">${rows.length ? rows.map((row) => `<div class="quick-row">${scheduleRow(row, "open")}${row.done ? "" : iconButton("edit", "edit", `${row.title} 일정 수정`, "", row.id)}${iconButton("more", "schedule-actions", `${row.title} 일정 동작`, "", row.id)}</div>`).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
-    ${group && group.start > Date.now() ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`;
+    ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`;
   if (!dialog.open) dialog.showModal();
   else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
 }
@@ -1208,7 +1200,7 @@ function editForm(event, override, template) {
   eventId = event?.id || "";
   const nearest = Math.ceil((Date.now() + minute) / quarter) * quarter;
   const defaultStart =
-    selected > dayKey(nearest) ? dayAtMinute(selected, 540) : nearest;
+    selected === today() ? nearest : dayAtMinute(selected, 540);
   const start = event?.startsAt || override || defaultStart;
   const end = event ? getEnd(event) : start + defaultDuration;
   showPage(
@@ -1843,7 +1835,6 @@ function cancelPlacement() {
 
 async function savePlacement(kind, id, startsAt) {
   if (layoutPending || routeGate()) return;
-  if (startsAt <= Date.now()) return toast("지금보다 이후 시간 칸을 골라 주세요.");
   if (kind === "move" && startsAt === eventFor(id)?.startsAt) return cancelPlacement();
   layoutPending = true;
   const error = await mutate("save", { placement: kind, id, startsAt });
@@ -1956,7 +1947,6 @@ function previewDrag(state) {
     state.ghost.style.top = `${top}px`;
     state.ghost.style.height = `${height}px`;
     state.ghost.style.setProperty("--span", slots.length);
-    state.ghost.classList.toggle("past", startsAt <= Date.now());
     if (state.ghost.parentElement !== column) column.append(state.ghost);
   }
   const readout = app.querySelector(".drag-readout");
@@ -1975,7 +1965,6 @@ async function saveShape(state) {
   if (slots.length === members.length && slots.every((slot, i) =>
     slot.startsAt === members[i].startsAt && slot.endsAt === getEnd(members[i]),
   )) return;
-  if (slots[0].startsAt <= Date.now()) return toast("지금보다 이후 시간 칸을 골라 주세요.");
   layoutPending = true;
   const error = await mutate("save", {
     placement: "shape", slots,
@@ -2114,8 +2103,7 @@ app.addEventListener("click", async (event) => {
       screen !== "calendar"
     )
       return;
-    const time = slotFromPoint(column, event.clientY);
-    if (time > Date.now()) editForm(null, time);
+    if (!routeGate()) editForm(null, slotFromPoint(column, event.clientY));
     return;
   }
   const { action, id } = target.dataset;

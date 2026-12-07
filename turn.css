@@ -717,9 +717,6 @@ button.day {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
-.placement-ghost.past {
-  border-color: var(--danger);
-}
 .timeline.day .placement-ghost {
   inset-inline-start: 5px;
   width: calc(100% - 10px);

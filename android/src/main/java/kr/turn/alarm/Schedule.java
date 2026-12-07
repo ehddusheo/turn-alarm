@@ -66,7 +66,7 @@ final class Schedule {
             long earliest = Long.MAX_VALUE;
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.optJSONObject(i);
-                if (event == null || event.optBoolean("done")) continue;
+                if (event == null || event.optBoolean("done") || event.optBoolean("backdated")) continue;
                 long due = event.optLong("dueAt");
                 long end = event.optLong("endsAt", event.optLong("startsAt") + 2_700_000L);
                 if (due > 0 && due <= now && now < end && due < earliest) {
@@ -113,6 +113,12 @@ final class Schedule {
         return row.optLong("endsAt", row.optLong("startsAt") + 2_700_000L);
     }
 
+    private static void resetSchedule(JSONObject row, long start, long now) throws JSONException {
+        row.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
+        if (start < now) row.put("backdated", true);
+        else row.remove("backdated");
+    }
+
     private static void copyMission(JSONObject source, JSONObject target) throws JSONException {
         for (String field : new String[]{"title", "instruction", "question", "preset", "autoMission"}) {
             if (source.has(field)) target.put(field, source.get(field));
@@ -153,8 +159,8 @@ final class Schedule {
         for (int i = 0; i < slots.length(); i++) {
             JSONObject slot = slots.getJSONObject(i);
             long start = slot.getLong("startsAt"), end = slot.getLong("endsAt");
-            if (start <= now || start <= previous || !validSlot(start, end))
-                return "지금 이후의 유효한 시간을 선택해 주세요.";
+            if (start <= previous || !validSlot(start, end))
+                return "일정 시간을 확인해 주세요.";
             previous = start;
             String id = slot.optString("id");
             JSONObject row;
@@ -167,7 +173,7 @@ final class Schedule {
                 if (row == null || !usedIds.add(id)) return "일정을 다시 선택해 주세요.";
             }
             if (row.optLong("startsAt") != start) {
-                row.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
+                resetSchedule(row, start, now);
                 rescheduled.add(id);
             }
             row.put("startsAt", start).put("endsAt", end);
@@ -241,7 +247,6 @@ final class Schedule {
                     previousStart = start;
                     JSONObject row = i == 0 ? current : null;
                     boolean reschedule = row == null || row.optLong("startsAt") != start;
-                    if (reschedule && start < now) return "지금보다 이후 시각을 선택해 주세요.";
                     if (row == null) {
                         row = new JSONObject().put("id", UUID.randomUUID().toString());
                         events.put(row);
@@ -249,7 +254,7 @@ final class Schedule {
                     row.put("title", title).put("instruction", instruction).put("question", question)
                             .put("preset", preset).put("startsAt", start).put("endsAt", end);
                     if (input.has("autoMission")) row.put("autoMission", input.optBoolean("autoMission"));
-                    if (reschedule) row.put("dueAt", start).put("snoozes", 0).put("notifiedAt", 0);
+                    if (reschedule) resetSchedule(row, start, now);
                     if (repeat != null) row.put("seriesId", seriesId).put("seriesAt", start).put("repeat", repeat);
                     else if (following) {
                         row.remove("seriesId");
@@ -319,6 +324,7 @@ final class Schedule {
                     return "오늘 미루기 한도를 모두 사용했어요.";
                 event.put("snoozes", event.optInt("snoozes") + 1)
                         .put("dueAt", now + TEN_MINUTES).put("notifiedAt", 0);
+                event.remove("backdated");
                 days.put(day, used + 1);
                 if (!prefs.edit().putString("events", events.toString()).putString("snooze_days", days.toString()).commit())
                     return "미루기를 저장하지 못했어요.";
@@ -380,8 +386,12 @@ final class Schedule {
         return PendingIntent.getBroadcast(context, 0, intent, flags | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static boolean canNotify(JSONObject event) {
+        return !event.optBoolean("done") && !event.optBoolean("backdated") && event.optLong("notifiedAt") == 0;
+    }
+
     private static void arm(Context context, JSONObject event) {
-        if (!exactAllowed(context) || event.optBoolean("done") || event.optLong("notifiedAt") != 0) return;
+        if (!exactAllowed(context) || !canNotify(event)) return;
         long due = event.optLong("dueAt");
         long now = System.currentTimeMillis();
         if (due <= 0 || now - due > LATE_WINDOW) return;
@@ -413,7 +423,7 @@ final class Schedule {
             if (row == null) continue;
             if (previous == null) known.add(row.optString("id"));
             long due = row.optLong("dueAt");
-            if (!row.optBoolean("done") && row.optLong("notifiedAt") == 0 && due > 0
+            if (canNotify(row) && due > 0
                     && now - due <= LATE_WINDOW) pending.add(row);
         }
         pending.sort(Comparator.comparingLong(row -> row.optLong("dueAt")));
@@ -443,8 +453,8 @@ final class Schedule {
             JSONArray events = read(context);
             JSONObject event = eventIn(events, id);
             long now = System.currentTimeMillis();
-            if (event == null || event.optBoolean("done") || event.optLong("dueAt") != due
-                    || event.optLong("notifiedAt") != 0 || now < due || now - due > LATE_WINDOW
+            if (event == null || !canNotify(event) || event.optLong("dueAt") != due
+                    || now < due || now - due > LATE_WINDOW
                     || !AlarmReceiver.notificationsAllowed(context)) return;
             try {
                 event.put("notifiedAt", due);
