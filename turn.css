@@ -108,11 +108,6 @@ svg {
   min-height: 70px;
   padding: 11px var(--gutter);
 }
-.mission-head img {
-  display: block;
-  width: 33px;
-  height: 33px;
-}
 .icon {
   display: inline-grid;
   place-items: center;
@@ -191,6 +186,81 @@ svg {
   height: 16px;
 }
 
+.calendar-start,
+.brand-lockup {
+  display: flex;
+  align-items: center;
+}
+.calendar-start {
+  flex: none;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 5px var(--gutter) 0;
+}
+.brand-lockup {
+  flex: none;
+  gap: 8px;
+}
+.brand-lockup img {
+  display: block;
+  flex: none;
+}
+.brand-lockup > span {
+  display: grid;
+  gap: 1px;
+}
+.brand-lockup strong {
+  font-size: 1.06rem;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  font-weight: 820;
+}
+.brand-lockup small {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.2;
+  font-weight: 660;
+}
+#start-action {
+  min-width: 0;
+  max-width: min(53%, 208px);
+}
+#start-action:empty {
+  display: none;
+}
+.calendar-capture {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 10px;
+  border-radius: 13px;
+  background: var(--brand);
+  color: white;
+  text-align: left;
+}
+.calendar-capture:hover {
+  background: var(--brand-strong);
+}
+.calendar-capture span {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.calendar-capture strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
+  line-height: 1.14;
+}
+.calendar-capture small {
+  font-size: 0.69rem;
+  line-height: 1.14;
+  font-weight: 680;
+}
 .calendar-bar {
   display: flex;
   flex: none;
@@ -821,6 +891,16 @@ button.day {
 .add-schedule:hover::before {
   background: var(--brand-strong);
 }
+.calendar-start:has(.calendar-capture) + .calendar-bar .add-schedule {
+  color: var(--brand-strong);
+}
+.calendar-start:has(.calendar-capture) + .calendar-bar .add-schedule::before {
+  background: var(--soft);
+  box-shadow: none;
+}
+.calendar-start:has(.calendar-capture) + .calendar-bar .add-schedule:hover::before {
+  background: #e9def5;
+}
 
 .page-head {
   min-height: 68px;
@@ -967,10 +1047,16 @@ input[type="checkbox"] {
   display: grid;
   grid-template-columns: minmax(88px, 1fr) auto minmax(88px, 1fr);
 }
-.mission-head img {
+.mission-brand {
   justify-self: center;
-  width: 31px;
-  height: 31px;
+  gap: 6px;
+}
+.mission-brand img {
+  width: 27px;
+  height: 27px;
+}
+.mission-brand strong {
+  font-size: 0.96rem;
 }
 .mission-head > .icon:first-child {
   margin-inline-start: 0;
@@ -991,41 +1077,46 @@ input[type="checkbox"] {
   flex: 1;
   flex-direction: column;
   justify-content: safe center;
-  gap: 19px;
+  gap: 22px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 .mission-art {
   display: grid;
   place-items: center;
-  width: 100%;
-  height: clamp(142px, 29svh, 242px);
+  width: min(100%, 304px);
+  height: clamp(124px, 25svh, 206px);
+  margin-inline: auto;
   flex: none;
-  padding: 10px;
+  padding: 9px;
   overflow: hidden;
-  border: 1px solid #fff9;
-  border-radius: 28px;
+  border: 1px solid #e8dcef;
+  border-radius: 25px;
   background:
-    radial-gradient(circle at 61% 34%, #ffffff70, transparent 67%), var(--tone);
-  color: var(--tone-ink);
+    radial-gradient(circle at 60% 35%, #ffffffb0, transparent 70%), #f2e9f8;
+  color: var(--brand);
+}
+.mission-art.has-photo {
+  background: #f4eef6;
 }
 .mission-emblem {
   display: grid;
   place-items: center;
-  width: 82px;
-  height: 82px;
-  border-radius: 26px;
-  background: #ffffffb7;
-  border: 1px solid #ffffffbf;
-  box-shadow: 0 8px 18px #5a3b6614;
 }
 .mission-emblem svg {
-  width: 39px;
-  height: 39px;
+  width: clamp(62px, 20vw, 86px);
+  height: clamp(62px, 20vw, 86px);
+  stroke-width: 1.22;
 }
 .mission-done .mission-art {
   background: #e8f3ec;
   color: #365a48;
+  border-color: #dcebe1;
+}
+.mission-done .mission-emblem svg {
+  width: 52px;
+  height: 52px;
+  stroke-width: 1.65;
 }
 .mission-inner {
   display: grid;
@@ -1069,9 +1160,11 @@ input[type="checkbox"] {
 }
 .mission-actions .primary {
   min-height: 52px;
+  font-size: 1.02rem;
 }
 .mission-actions .secondary {
-  background: #f0e9f4;
+  min-height: 44px;
+  background: transparent;
   color: #634e71;
 }
 .photo-preview {
@@ -1091,6 +1184,10 @@ input[type="checkbox"] {
 }
 .status.error {
   color: var(--danger);
+}
+.mission-content > .status {
+  text-align: center;
+  text-wrap: balance;
 }
 .notice {
   position: fixed;
@@ -1709,32 +1806,6 @@ input[type="checkbox"] {
 .mission-repeat svg {
   width: 12px;
   height: 12px;
-}
-.mission-emblem {
-  position: relative;
-  rotate: -4deg;
-}
-.emblem-spark {
-  position: absolute;
-  right: -10px;
-  top: -8px;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid #fff8;
-  border-radius: 50%;
-  background: var(--tone);
-  color: var(--accent);
-  rotate: 13deg;
-}
-.emblem-spark svg {
-  width: 13px;
-  height: 13px;
-}
-.mission-done .emblem-spark {
-  color: #4e8265;
-  background: #e4f3e9;
 }
 
 .weekday-picker label,

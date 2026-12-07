@@ -14,7 +14,8 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.7/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.12.0/hankan-photo-test.apk";
+const brandMark = '<img src="hankan.svg?v=1.12.0" alt="" width="32" height="32">';
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -169,6 +170,7 @@ const iconPaths = {
   spark:
     "M12 3c.8 5.1 3.9 8.2 9 9-5.1.8-8.2 3.9-9 9-.8-5.1-3.9-8.2-9-9 5.1-.8 8.2-3.9 9-9Z",
   camera: "M3 8h4l2-3h6l2 3h4v11H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  shutter: "M9 4H6a2 2 0 0 0-2 2v3m11-5h3a2 2 0 0 1 2 2v3m0 6v3a2 2 0 0 1-2 2h-3m-6 0H6a2 2 0 0 1-2-2v-3m11-3a3 3 0 1 0-6 0 3 3 0 0 0 6 0",
   lock: "M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3",
   import: "M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5",
 };
@@ -662,6 +664,19 @@ function rememberCalendarPosition() {
   if (content?.dataset.calendarView)
     calendarPositions.set(content.dataset.calendarView, content.scrollTop);
 }
+function renderStartAction() {
+  const slot = app.querySelector("#start-action");
+  if (!slot) return;
+  clearTimeout(refreshHandle);
+  const now = Date.now();
+  const event = placement ? null : eventsOn(selected).find((row) => !row.done && getEnd(row) > now);
+  const ready = canTakePhoto(event, now);
+  slot.innerHTML = ready ? `<button type="button" class="calendar-capture" data-action="start-photo" data-id="${esc(event.id)}" aria-label="${esc(event.title)}, 사진 찍고 시작">
+    ${icon("shutter")}<span><strong>${esc(event.title)}</strong><small>사진 찍고 시작</small></span></button>` : "";
+  const next = ready ? getEnd(event) : event?.startsAt;
+  if (next > now && next - now < 2_147_000_000)
+    refreshHandle = setTimeout(renderStartAction, next - now + 40);
+}
 function renderCalendar(keepScroll = false) {
   clearGesture();
   rememberCalendarPosition();
@@ -676,7 +691,8 @@ function renderCalendar(keepScroll = false) {
   const dayMode = mode === "day";
   app.dataset.screen = "calendar";
   app.classList.toggle("is-placing", Boolean(placement));
-  app.innerHTML = `<header class="calendar-bar" aria-label="한칸 캘린더">
+  app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>한칸</strong><small>시작은 사진 한 장</small></span></div><div id="start-action"></div></div>
+    <header class="calendar-bar" aria-label="한칸 캘린더">
     <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
     <div class="calendar-tools"><label class="view-picker"><select id="calendar-view" aria-label="캘린더 보기">${views}</select>${icon("down")}</label>
     ${iconButton("more", "calendar-menu", "캘린더 메뉴")}${placement ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
@@ -685,6 +701,7 @@ function renderCalendar(keepScroll = false) {
     ${mode === "month" ? monthGrid() : timeGrid()}
     ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
+  renderStartAction();
   const scroller = app.querySelector(".time-scroll, .month-scroll");
   const view = mode === "week" ? visibleWeek(selected)[0] : mode === "month" ? selected.slice(0, 7) : selected;
   scroller.dataset.calendarView = `${mode}-${view}`;
@@ -722,6 +739,7 @@ function movePeriod(amount) {
   renderCalendar();
 }
 function showPage(title, body, name, tools = "") {
+  clearTimeout(refreshHandle);
   clearGesture();
   rememberCalendarPosition();
   placement = undefined;
@@ -1499,23 +1517,23 @@ function renderMission() {
   const controls = event.done
     ? ""
     : `<div class="mission-actions">
-    <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
+    <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("shutter")}${outcome ? "다시 찍기" : "한 컷 찍고 시작"}</button>
     <button type="button" class="button secondary" data-action="snooze"${!busy && canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
   app.dataset.screen = "mission";
-  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${tools}</header>
+  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<div class="brand-lockup mission-brand">${brandMark}<strong>한칸</strong></div>${tools}</header>
     <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
       <div class="mission-content">
-        <div class="mission-art">${
-          photoPreview
-            ? `<img class="photo-preview" alt="촬영한 사진" src="${esc(photoPreview)}">`
-            : `<span class="mission-emblem">${event.done ? icon("check") : locked ? icon("lock") : missionIcon(event.preset)}<span class="emblem-spark" aria-hidden="true">${icon("spark")}</span></span>`
-        }</div>
         <div class="mission-inner">
           <div class="mission-time">${icon("clock")}${localTime(event.startsAt)} – ${localTime(getEnd(event))}</div>
-          <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진 미션을 완료했어요." : esc(event.instruction)}</p>
-      ${event.repeat ? `<p class="mission-repeat">${icon("repeat")}${repeatLabel(event.repeat, dayNames)}</p>` : ""}
-          <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
+          <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진을 확인했어요. 이제 시작해요." : esc(event.instruction)}</p>
+          ${event.repeat ? `<p class="mission-repeat">${icon("repeat")}${repeatLabel(event.repeat, dayNames)}</p>` : ""}
         </div>
+        <div class="mission-art${photoPreview ? " has-photo" : ""}">${
+          photoPreview
+            ? `<img class="photo-preview" alt="촬영한 사진" src="${esc(photoPreview)}">`
+            : `<span class="mission-emblem">${icon(event.done ? "check" : "shutter")}</span>`
+        }</div>
+        <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
       </div>${controls}</section>`;
   const tomorrow = +atDay(addDays(today(), 1));
   const next = Math.min(
@@ -2168,6 +2186,12 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
   if (action === "open-mission") openMission(id);
+  if (action === "start-photo" && screen === "calendar") {
+    const row = eventFor(id);
+    if (!canTakePhoto(row) || getEnd(row) <= Date.now()) return renderStartAction();
+    openMission(id);
+    takePhoto();
+  }
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();
   if (action === "snooze") snooze();
@@ -2240,6 +2264,9 @@ app.addEventListener("submit", (event) => {
 });
 refreshEvents();
 openCalendar();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && screen === "calendar") renderStartAction();
+});
 window.addEventListener("hashchange", connectWebBetaFromLink);
 connectWebBetaFromLink();
 window.turnReadLaunch();
