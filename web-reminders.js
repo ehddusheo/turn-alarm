@@ -4,8 +4,8 @@ const site = "https://ehddusheo.github.io";
 const noticeId = /^[A-Za-z0-9_-]{1,100}$/;
 
 const messages = {
-  denied: "Chrome에서 첫컷 사이트의 알림을 허용해 주세요.",
-  unsupported: "갤럭시 Chrome에서 첫컷을 다시 열어 주세요.",
+  denied: "Chrome에서 첫발 사이트의 알림을 허용해 주세요.",
+  unsupported: "갤럭시 Chrome에서 첫발을 다시 열어 주세요.",
   subscription_in_use: "알림을 끈 뒤 다시 켜 주세요.",
   too_soon: "테스트 알림은 30초 후 다시 보낼 수 있어요.",
   inactive: "알림을 다시 켜 주세요.",

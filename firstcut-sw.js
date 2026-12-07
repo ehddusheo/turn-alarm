@@ -8,7 +8,7 @@ self.addEventListener("push", (event) => {
     const test = data?.test === true;
     if (!test && (typeof data?.mission !== "string" || !idPattern.test(data.mission) ||
         !Number.isSafeInteger(data.due) || Date.now() - data.due > 360000)) return;
-    await self.registration.showNotification("첫컷", {
+    await self.registration.showNotification("첫발", {
       body: test ? "화면 밖 알림이 연결됐어요." : "한 컷 찍고 시작할 시간이에요.",
       icon: appURL("icons/firstcut-192.png").href,
       tag: test ? "firstcut-push-test" : `firstcut-${data.mission}-${data.due}`,

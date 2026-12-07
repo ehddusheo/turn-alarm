@@ -501,41 +501,51 @@ button.day {
   font-size: 0.68rem;
   line-height: 1;
 }
+@property --start-ring {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
 .capture-viewfinder {
   display: grid;
   place-items: center;
   width: 100%;
   min-height: 0;
   border-radius: 19px;
-  background: linear-gradient(90deg, var(--start-glow) 50%, #fbf8fa 50%);
+  background: radial-gradient(circle at 50% 48%, #fcf8ff, var(--start-glow) 78%);
   overflow: hidden;
 }
 .card-shutter {
+  --start-ring: var(--start-progress, 0%);
+  --ring-width: 7px;
   display: grid;
   place-items: center;
-  width: clamp(50px, 18vw, 68px);
-  max-height: 84%;
+  width: clamp(64px, min(30vw, 17svh), 114px);
+  max-height: 90%;
   aspect-ratio: 1;
-  border: 1px solid #e1d2eb;
   border-radius: 50%;
-  background: linear-gradient(90deg, var(--start-fill) 50%, var(--surface) 50%);
+  background:
+    radial-gradient(circle closest-side, var(--surface) calc(100% - var(--ring-width)), transparent calc(100% - var(--ring-width) + 1px)),
+    conic-gradient(var(--brand) var(--start-ring), #e5d8ee 0);
   color: var(--brand-strong);
+  transition: --start-ring 850ms linear;
 }
-.card-shutter svg { width: 30px; height: 30px; }
+.card-shutter svg {
+  width: clamp(26px, 8vw, 38px);
+  height: clamp(26px, 8vw, 38px);
+}
 .capture-card.is-current {
   border-color: #a688c0;
   background: #fbf7ff;
   box-shadow: 0 7px 20px #6243a01e;
 }
 .capture-card.is-current .capture-viewfinder {
-  background: linear-gradient(90deg, var(--start-fill) 50%, var(--start-glow) 50%);
+  background: radial-gradient(circle at 50% 48%, #fcf8ff, var(--start-fill) 88%);
 }
 .capture-card.is-current .card-shutter {
-  border-color: #aa8acb;
-  background: linear-gradient(90deg, #cdb4e8 50%, #fcf8ff 50%);
-  color: var(--brand-strong);
+  box-shadow: 0 0 0 7px #fdf9ff9c, 0 0 26px #9470b940;
 }
-.capture-pending .card-shutter { opacity: 0.53; }
+.capture-pending .card-shutter { opacity: 0.65; }
 .capture-card-face strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1271,6 +1281,51 @@ input[type="checkbox"] {
 .mission-art.has-photo {
   background: #f4eef6;
 }
+.is-reading-photo .mission-art {
+  position: relative;
+  border-color: #c8abe4;
+}
+.is-reading-photo .mission-art::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 28%;
+  background: linear-gradient(to bottom, transparent, #d1b6f35c);
+  border-bottom: 2px solid #7851ae;
+  box-shadow: 0 7px 16px -5px #7851aec7;
+  transform: translateY(-100%);
+  animation: photo-scan 2.05s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+.is-reading-photo .status {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 23px;
+  gap: 7px;
+  color: var(--brand-strong);
+}
+.scan-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.scan-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: scan-dot 1.1s ease-in-out infinite;
+}
+.scan-dots i:nth-child(2) { animation-delay: 120ms; }
+.scan-dots i:nth-child(3) { animation-delay: 240ms; }
+@keyframes photo-scan {
+  to { transform: translateY(360%); }
+}
+@keyframes scan-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: .62; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
 .mission-emblem {
   display: grid;
   place-items: center;
@@ -1570,10 +1625,13 @@ input[type="checkbox"] {
   }
   .achievement-ticket,
   .achievement-stamp,
-  .achievement-sparks svg {
+  .achievement-sparks svg,
+  .scan-dots i {
     animation: none;
   }
-  .achievement-sparks { display: none; }
+  .card-shutter { transition: none; }
+  .achievement-sparks,
+  .is-reading-photo .mission-art::after { display: none; }
 }
 
 .day.weekend:not(.selected) .weekday {
