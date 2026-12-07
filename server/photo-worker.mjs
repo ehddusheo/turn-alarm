@@ -207,6 +207,11 @@ export async function handle(request, env, upstream = fetch) {
   return response;
 }
 
+function betaStatus(env, member) {
+  if (member.unlimited) return json(200, { active: true, unlimited: true });
+  return betaLedger(env, "/status", member);
+}
+
 async function route(request, env, upstream) {
   const { pathname } = new URL(request.url);
   const register = pathname === "/register" && request.method === "POST";
@@ -240,7 +245,7 @@ async function route(request, env, upstream) {
       return json(503, { error: "unconfigured" });
     const member = await betaMember(env.HANKAN_CONNECT_ACCESS, env);
     if (!member) return json(401, { error: "invalid_connect_link" });
-    const result = await betaLedger(env, "/status", member);
+    const result = await betaStatus(env, member);
     if (!result.ok) return json(503, { error: "unconfigured" });
     return json(200, { ...(await result.json()), access: env.HANKAN_CONNECT_ACCESS });
   }
@@ -256,8 +261,7 @@ async function route(request, env, upstream) {
     beta || status ? await betaMember(authorization.slice(7), env) : null;
   if ((beta || status) && (!authorization.startsWith("Bearer ") || !member))
     return json(401, { error: "unauthorized" });
-  if (status)
-    return json(200, await (await betaLedger(env, "/status", member)).json());
+  if (status) return json(200, await (await betaStatus(env, member)).json());
 
   const key = beta ? null : await encryptionKey(env);
   if (!beta && !key) return json(503, { error: "unconfigured" });
@@ -308,7 +312,7 @@ async function route(request, env, upstream) {
   )
     return json(400, { error: "invalid_photo" });
 
-  if (beta) {
+  if (beta && !member.unlimited) {
     const reservation = await betaLedger(env, "/reserve", member);
     if (!reservation.ok) return json(429, { error: "beta_limit" });
   }

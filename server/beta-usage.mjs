@@ -90,6 +90,7 @@ export async function tokenFingerprint(token) {
 export async function betaMember(token, env) {
   if (!/^hc1\.[A-Za-z0-9_-]{24,64}$/.test(token)) return null;
   const hash = await tokenFingerprint(token);
+  if (hash === env.HANKAN_OWNER_TOKEN_HASH) return { unlimited: true };
   let invites;
   try {
     invites = JSON.parse(env.HANKAN_BETA_INVITES || "{}");
