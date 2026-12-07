@@ -12,8 +12,6 @@ const notice = document.querySelector("#notice");
 const photoInput = document.querySelector("#photo-input");
 const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
-const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.16.0/firstcut-photo-test.apk";
 const brandMark = '<img src="hankan.svg?v=1.12.0" alt="" width="32" height="32">';
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
@@ -883,7 +881,9 @@ function settingsPage() {
       }
         <h2>예약 알림</h2><p>${android.exactAllowed() && android.notificationsAllowed() ? "예약 알림이 켜져 있어요." : "정확한 시간에 알림을 받으려면 권한을 켜 주세요."}</p>
         ${android.exactAllowed() && android.notificationsAllowed() ? "" : button("알림 권한 설정", "permissions", "secondary")}</section>`
-    : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 테스트 앱 받기</a></section>`;
+    : matchMedia("(display-mode: standalone)").matches
+      ? ""
+      : `<section class="card settings"><h2>웹앱 설치</h2><p>Chrome에서 이 페이지를 열고 메뉴(⋮)에서 <strong>홈 화면에 추가</strong>를 선택하세요.</p></section>`;
   showPage(
     "설정",
     `${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
