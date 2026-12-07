@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.12.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.13.0/hankan-photo-test.apk";
 const brandMark = '<img src="hankan.svg?v=1.12.0" alt="" width="32" height="32">';
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
@@ -198,6 +198,7 @@ let events = [];
 let selected = today();
 let screen = "calendar";
 let eventId = "";
+let captureDay;
 let photoJob;
 let busy = "";
 let photoPreview = "";
@@ -208,6 +209,7 @@ let importRows = [];
 let placement;
 let layoutPending = false;
 const calendarPositions = new Map();
+const dayCardPositions = new Map();
 const movable = (event) => event && !event.done && event.startsAt > Date.now();
 
 function refreshEvents() {
@@ -503,12 +505,12 @@ function showCalendarMenu() {
     </div>`;
   dialog.showModal();
 }
-function showScheduleList(day, group) {
+function showScheduleList(day, group, completedOnly = false) {
   const dialog = app.querySelector("#schedule-sheet");
-  const rows = group ? group.items.map(({ row }) => row) : eventsOn(day);
-  dialog.listView = { day, group };
+  const rows = group ? group.items.map(({ row }) => row) : eventsOn(day).filter((row) => !completedOnly || row.done);
+  dialog.listView = { day, group, completedOnly };
   dialog.dataset.view = "list";
-  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "완료한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
     <div class="sheet-rows">${rows.length ? rows.map((row) => `<div class="quick-row">${scheduleRow(row, "open")}${row.done ? "" : iconButton("edit", "edit", `${row.title} 일정 수정`, "", row.id)}${iconButton("more", "schedule-actions", `${row.title} 일정 동작`, "", row.id)}</div>`).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
     ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`;
@@ -664,20 +666,92 @@ function rememberCalendarPosition() {
   if (content?.dataset.calendarView)
     calendarPositions.set(content.dataset.calendarView, content.scrollTop);
 }
-function renderStartAction() {
-  const slot = app.querySelector("#start-action");
-  if (!slot) return;
+function dayDeck() {
+  const rows = eventsOn(selected);
+  const cards = rows.filter((row) => !row.done);
+  const done = rows.length - cards.length;
+  const completed = done ? button(`${icon("check")} 완료 ${done}개`, "day-completed", "deck-completed") : "";
+  if (!cards.length) return `<section class="day-deck-empty" aria-label="오늘의 사진 카드">
+    ${icon(done ? "check" : "shutter")}
+    <p>${done ? "사진 미션을 모두 마쳤어요." : "이날 일정이 없어요."}</p>${completed}</section>`;
+  return `<section class="day-deck" aria-label="사진 미션 카드">
+    <div class="capture-track">${cards.map((row) => `<article class="capture-card ${presetClass(row.preset)}">
+      <button type="button" class="capture-card-face" data-action="day-photo" data-id="${esc(row.id)}">
+        <time>${localTime(row.startsAt)} – ${localTime(getEnd(row))}</time>
+        <span class="capture-viewfinder">${icon("shutter")}</span>
+        <strong dir="auto">${esc(row.title)}</strong>
+        <span class="capture-condition" dir="auto">${esc(row.instruction)}</span>
+        <span class="capture-caption"></span>
+      </button>
+      ${iconButton("more", "day-card-details", `${row.title} 일정 상세`, "capture-details", row.id)}
+    </article>`).join("")}</div>
+    <div class="deck-footer">
+      ${cards.length > 1 ? `<div class="deck-pagination" role="group" aria-label="카드 넘기기">
+        <button type="button" class="icon" data-card-step="-1" aria-label="이전 카드">${icon("previous")}</button>
+        <span class="deck-position" role="status"></span>
+        <button type="button" class="icon" data-card-step="1" aria-label="다음 카드">${icon("next")}</button>
+      </div>` : ""}${completed}
+    </div></section>`;
+}
+function updateDayCardTiming() {
   clearTimeout(refreshHandle);
   const now = Date.now();
-  const event = placement ? null : eventsOn(selected).find((row) => !row.done && getEnd(row) > now);
-  const ready = canTakePhoto(event, now);
-  slot.innerHTML = ready ? `<button type="button" class="calendar-capture" data-action="start-photo" data-id="${esc(event.id)}" aria-label="${esc(event.title)}, 사진 찍고 시작">
-    ${icon("shutter")}<span><strong>${esc(event.title)}</strong><small>사진 찍고 시작</small></span></button>` : "";
-  const next = ready ? getEnd(event) : event?.startsAt;
+  let next = Infinity;
+  for (const card of app.querySelectorAll('[data-action="day-photo"]')) {
+    const row = eventFor(card.dataset.id);
+    if (!row) continue;
+    const ready = canTakePhoto(row, now);
+    const label = ready ? "사진 찍기" : `${localTime(row.startsAt)}부터 촬영`;
+    card.classList.toggle("capture-pending", !ready);
+    card.querySelector(".capture-caption").textContent = label;
+    card.setAttribute("aria-label", `${row.title}, ${label}`);
+    if (row.startsAt > now) next = Math.min(next, row.startsAt);
+  }
   if (next > now && next - now < 2_147_000_000)
-    refreshHandle = setTimeout(renderStartAction, next - now + 40);
+    refreshHandle = setTimeout(updateDayCardTiming, next - now + 40);
+}
+function setupDayDeck() {
+  updateDayCardTiming();
+  const track = app.querySelector(".capture-track");
+  if (!track) return;
+  const cards = [...track.children];
+  const ids = cards.map((card) => card.querySelector(".capture-card-face").dataset.id);
+  const day = selected;
+  const pager = app.querySelector(".deck-pagination");
+  if (!pager) {
+    dayCardPositions.set(day, { id: ids[0], index: 0 });
+    return;
+  }
+  const step = () => cards[1].offsetLeft - cards[0].offsetLeft;
+  const last = cards.length - 1;
+  const indexAtScroll = () => Math.min(last, Math.max(0, Math.round(track.scrollLeft / step())));
+  const position = pager.querySelector(".deck-position");
+  const previous = pager.querySelector('[data-card-step="-1"]');
+  const next = pager.querySelector('[data-card-step="1"]');
+  const update = () => {
+    const index = indexAtScroll();
+    dayCardPositions.set(day, { id: ids[index], index });
+    const label = `${index + 1} / ${cards.length}`;
+    if (position.textContent !== label) position.textContent = label;
+    previous.disabled = index === 0;
+    next.disabled = index === last;
+  };
+  const stored = dayCardPositions.get(day);
+  const savedIndex = ids.indexOf(stored?.id);
+  const upcoming = ids.findIndex((id) => getEnd(eventFor(id)) > Date.now());
+  const first = savedIndex >= 0 ? savedIndex : stored ? Math.min(stored.index, last) : Math.max(0, upcoming);
+  track.scrollLeft = first * step();
+  update();
+  track.addEventListener("scroll", update, { passive: true });
+  pager.addEventListener("click", (event) => {
+    const direction = Number(event.target.closest("[data-card-step]")?.dataset.cardStep);
+    if (!direction) return;
+    const index = Math.max(0, Math.min(last, indexAtScroll() + direction));
+    track.scrollTo({ left: index * step(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
 }
 function renderCalendar(keepScroll = false) {
+  clearTimeout(refreshHandle);
   clearGesture();
   rememberCalendarPosition();
   const views = Object.entries(modes)
@@ -689,19 +763,20 @@ function renderCalendar(keepScroll = false) {
   const title = heading();
   const date = atDay(selected);
   const dayMode = mode === "day";
+  const cards = dayMode && !placement;
   app.dataset.screen = "calendar";
   app.classList.toggle("is-placing", Boolean(placement));
-  app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>한칸</strong><small>시작은 사진 한 장</small></span></div><div id="start-action"></div></div>
+  app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>한칸</strong><small>시작은 사진 한 장</small></span></div></div>
     <header class="calendar-bar" aria-label="한칸 캘린더">
     <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
     <div class="calendar-tools"><label class="view-picker"><select id="calendar-view" aria-label="캘린더 보기">${views}</select>${icon("down")}</label>
     ${iconButton("more", "calendar-menu", "캘린더 메뉴")}${placement ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
     <div id="permissions">${permissionsBanner()}</div>
     ${dayMode ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>` : ""}
-    ${mode === "month" ? monthGrid() : timeGrid()}
+    ${cards ? dayDeck() : mode === "month" ? monthGrid() : timeGrid()}
     ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
-  renderStartAction();
+  if (cards) return setupDayDeck();
   const scroller = app.querySelector(".time-scroll, .month-scroll");
   const view = mode === "week" ? visibleWeek(selected)[0] : mode === "month" ? selected.slice(0, 7) : selected;
   scroller.dataset.calendarView = `${mode}-${view}`;
@@ -727,6 +802,7 @@ function openCalendar(day = selected, keepScroll = false) {
   selected = day;
   screen = "calendar";
   eventId = "";
+  captureDay = undefined;
   renderCalendar(keepScroll);
 }
 function movePeriod(amount) {
@@ -1475,14 +1551,17 @@ function routeGate() {
   } else if (!app.querySelector(".mission.active") && !busy) renderMission();
   return true;
 }
-function openMission(id) {
+function openMission(id, fromDay) {
   const event = eventFor(id);
   if (!event) return;
   clearGesture();
   placement = undefined;
   app.classList.remove("is-placing");
   rememberCalendarPosition();
-  if (eventId !== id || screen !== "mission") clearPhoto();
+  if (eventId !== id || screen !== "mission") {
+    clearPhoto();
+    captureDay = fromDay;
+  }
   screen = "mission";
   eventId = id;
   selected = dayKey(event.startsAt);
@@ -1567,10 +1646,34 @@ async function snooze() {
     if (!routeGate()) renderMission();
   }
 }
+function showPhotoAchievement({ id, title, url, day }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "photo-achievement";
+  dialog.setAttribute("aria-labelledby", "achievement-title");
+  dialog.innerHTML = `<div class="achievement-ticket">
+    <div class="achievement-print"><img src="${esc(url)}" alt="미션을 통과한 사진"></div>
+    <span class="achievement-stamp">${icon("check")}</span>
+    <div class="achievement-sparks" aria-hidden="true">${icon("spark")}${icon("spark")}${icon("spark")}</div>
+    <h2 id="achievement-title">한 칸 완료!</h2><p dir="auto">${esc(title)}</p>
+    <button type="button" class="button text">${day ? "카드로 돌아가기" : "닫기"}</button>
+  </div>`;
+  const close = () => dialog.close();
+  const timer = setTimeout(close, 2360);
+  dialog.querySelector("button").addEventListener("click", close);
+  dialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    URL.revokeObjectURL(url);
+    dialog.remove();
+    if (day && screen === "mission" && eventId === id) openCalendar(day, true);
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
 async function readPhoto(blob, id, jpeg) {
   if (screen !== "mission" || id !== eventId || !canTakePhoto(eventFor())) return;
   const startedAt = performance.now();
-  const { question, preset } = eventFor();
+  const { question, preset, title } = eventFor();
+  let achievement;
   clearPhoto();
   const job = {};
   photoJob = job;
@@ -1624,6 +1727,8 @@ async function readPhoto(blob, id, jpeg) {
       const error = await mutate("complete", android ? id : { id, photoResult });
       if (error) throw new Error(error);
       if (photoJob !== job || eventId !== id || screen !== "mission") return;
+      achievement = { id, title, url: photoPreview, day: captureDay };
+      photoPreview = "";
       clearPhoto();
       refreshEvents();
       if (usingFallback) toast("기기에서 사진을 확인했어요.");
@@ -1647,7 +1752,10 @@ async function readPhoto(blob, id, jpeg) {
     ) {
       busy = "";
       photoJob = undefined;
-      if (!routeGate() || (screen === "mission" && eventId === id))
+      if (achievement) {
+        renderMission();
+        showPhotoAchievement(achievement);
+      } else if (!routeGate() || (screen === "mission" && eventId === id))
         renderMission();
     }
   }
@@ -1700,13 +1808,18 @@ window.turnRefreshPermissions = () => {
   if (screen === "settings") settingsPage();
 };
 window.turnBack = () => {
+  const achievement = document.querySelector(".photo-achievement[open]");
+  if (achievement) {
+    achievement.close();
+    return true;
+  }
   if (routeGate()) return true;
   const dialog = app.querySelector("dialog[open]");
   if (dialog) {
     if (dialog.dataset.view === "remove" && screen === "calendar")
       showScheduleActions(dialog.removalId);
     else if (["event", "actions"].includes(dialog.dataset.view) && dialog.listView)
-      showScheduleList(dialog.listView.day, dialog.listView.group);
+      showScheduleList(dialog.listView.day, dialog.listView.group, dialog.listView.completedOnly);
     else dialog.close();
     return true;
   }
@@ -1718,7 +1831,7 @@ window.turnBack = () => {
   clearPhoto();
   if (screen === "import" || screen === "openai" || screen === "cost")
     settingsPage();
-  else openCalendar(selected, true);
+  else openCalendar(screen === "mission" ? captureDay || selected : selected, true);
   return true;
 };
 if (android)
@@ -2155,6 +2268,7 @@ app.addEventListener("click", async (event) => {
   if (action === "add-at") editForm(null, Number(id));
   if (action === "overlap") overlapSheet(id, target.dataset.day);
   if (action === "day-list") showScheduleList(selected);
+  if (action === "day-completed") showScheduleList(selected, null, true);
   if (action === "schedule-actions") showScheduleActions(id);
   if (action === "place-move") beginPlacement("move", id);
   if (action === "place-copy") beginPlacement("copy", id);
@@ -2186,11 +2300,14 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
   if (action === "open-mission") openMission(id);
-  if (action === "start-photo" && screen === "calendar") {
+  if (action === "day-card-details") openSchedule(id);
+  if (action === "day-photo" && screen === "calendar") {
     const row = eventFor(id);
-    if (!canTakePhoto(row) || getEnd(row) <= Date.now()) return renderStartAction();
-    openMission(id);
-    takePhoto();
+    if (!row || row.done) return;
+    const index = [...app.querySelectorAll(".capture-card-face")].indexOf(target);
+    dayCardPositions.set(selected, { id, index });
+    openMission(id, selected);
+    if (canTakePhoto(row)) takePhoto();
   }
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();
@@ -2265,7 +2382,7 @@ app.addEventListener("submit", (event) => {
 refreshEvents();
 openCalendar();
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && screen === "calendar") renderStartAction();
+  if (!document.hidden && screen === "calendar" && mode === "day" && !placement) updateDayCardTiming();
 });
 window.addEventListener("hashchange", connectWebBetaFromLink);
 connectWebBetaFromLink();
