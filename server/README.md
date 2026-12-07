@@ -18,7 +18,7 @@
 
 앱의 **설정 → OpenAI 연결 설정**에서 [본인 OpenAI API 키](https://platform.openai.com/api-keys)만 등록합니다. 한칸의 기본 판독 서버 정보는 `provider.json`에서 읽습니다. API 키 등록에는 짧은 OpenAI 연결 확인 요청이 포함됩니다.
 
-**설정 → 모델별 비용**에는 이 기기에서 OpenAI가 반환한 모델, 사진 판독과 키 확인 요청 수, 입력·출력 토큰, 월별 USD 예상 비용이 기록됩니다. GPT-5.4 mini의 공개 표준 단가를 사용합니다. 입력 100만 토큰당 $0.75, 캐시 입력 $0.075, 출력 $4.50입니다. 판정이 거절되더라도 OpenAI가 해당 요청의 토큰 사용량을 반환하면 기록합니다. 사용량을 받지 못했거나 지원하지 않는 단가가 적용된 요청의 금액은 추정하지 않습니다. 다른 서비스에서 호출한 API 비용과 계정 할인·부가세는 OpenAI 청구 화면에서 확인할 수 있습니다. [모델 단가](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [OpenAI 사용량](https://platform.openai.com/usage)
+사진은 GPT-6.1 Terra에 고해상도 입력으로 보내며 추론 수준은 `low`로 설정합니다. **설정 → 모델별 비용**에는 OpenAI가 반환한 모델, 요청 수, 입력·출력 토큰, 월별 USD 예상 비용이 기록됩니다. GPT-6.1 Terra의 표준 단가는 입력 100만 토큰당 $1.00, 캐시 입력 $0.05, 30분 캐시 쓰기 $1.25, 출력 $5.00입니다. 판정에서 거절되어도 토큰 사용량을 받으면 기록합니다. 서비스 등급이 다르거나 사용량 정보가 없을 때는 금액 계산이 불가능할 수 있습니다. [모델 단가](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [OpenAI 사용량](https://platform.openai.com/usage)
 
 ## 자체 서버 연결
 
