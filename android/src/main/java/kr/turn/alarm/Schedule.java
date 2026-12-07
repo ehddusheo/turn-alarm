@@ -302,7 +302,8 @@ final class Schedule {
     static JSONObject photoCondition(Context context, String id) {
         synchronized (LOCK) {
             JSONObject event = eventIn(read(context), id);
-            if (event == null || event.optBoolean("done") || event.optLong("dueAt") > System.currentTimeMillis())
+            if (event == null || event.optBoolean("done")
+                    || event.optLong("startsAt", event.optLong("dueAt")) > System.currentTimeMillis())
                 return null;
             return event;
         }

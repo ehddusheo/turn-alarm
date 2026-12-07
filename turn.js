@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.5/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -538,7 +538,7 @@ function openSchedule(id) {
   if (!dialog.open) dialog.listView = null;
   const fromList = dialog.listView;
   dialog.dataset.view = "event";
-  const active = !row.done && row.dueAt <= Date.now();
+  const active = canTakePhoto(row);
   dialog.innerHTML = `<header class="sheet-head event-sheet-head">
       ${fromList ? iconButton("previous", "sheet-back", "일정 목록으로 돌아가기") : ""}
       <span class="tone-icon ${presetClass(row.preset)}">${row.done ? icon("check") : missionIcon(row.preset)}</span>
@@ -1444,6 +1444,9 @@ async function saveForm(form) {
   if (repeat) toast(`반복 일정 ${occurrences.length}회를 저장했어요.`);
 }
 
+function canTakePhoto(event, now = Date.now()) {
+  return event && !event.done && event.startsAt <= now;
+}
 function canSnooze(event, usage = snoozeUsage()) {
   return !event.done && usage.used < usage.limit && Date.now() >= event.dueAt;
 }
@@ -1483,17 +1486,21 @@ function renderMission() {
   const locked = activeGate() === event.id;
   const usage = snoozeUsage();
   const left = Math.max(0, usage.limit - usage.used);
-  const pending = event.dueAt > Date.now();
+  const now = Date.now();
+  const pending = event.startsAt > now;
+  const reminderPending = !pending && event.dueAt > now;
   const status =
     busy ||
     outcome ||
-    (pending && !event.done
-      ? `${localTime(event.dueAt)}부터 촬영할 수 있어요.`
-      : event.done
-        ? photoResultText(event.photoResult)
-        : !android
-          ? betaConnected() ? "한칸 AI로 판독" : "기기 내 판독"
-          : "");
+    (event.done
+      ? photoResultText(event.photoResult)
+      : pending
+        ? `${localTime(event.startsAt)}부터 촬영할 수 있어요.`
+        : reminderPending
+          ? `${localTime(event.dueAt)}까지 미뤘어요. 지금 찍어도 돼요.`
+          : !android
+            ? betaConnected() ? "한칸 AI로 판독" : "기기 내 판독"
+            : "");
   const tools =
     !locked && !busy
       ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("edit", "edit", "일정 수정")}</div>`
@@ -1501,8 +1508,8 @@ function renderMission() {
   const controls = event.done
     ? ""
     : `<div class="mission-actions">
-    <button type="button" class="button primary" data-action="photo"${busy || pending ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
-    <button type="button" class="button secondary" data-action="snooze"${canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
+    <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("camera")}${outcome ? "다시 찍기" : "사진 찍기"}</button>
+    <button type="button" class="button secondary" data-action="snooze"${!busy && canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
   app.dataset.screen = "mission";
   app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<img src="hankan.svg" alt="한칸">${tools}</header>
     <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
@@ -1519,11 +1526,10 @@ function renderMission() {
           <p class="status${outcome && !busy ? " error" : ""}" role="status"${status ? "" : " hidden"}>${esc(status)}</p>
         </div>
       </div>${controls}</section>`;
-  const now = Date.now();
   const tomorrow = +atDay(addDays(today(), 1));
   const next = Math.min(
     tomorrow,
-    locked ? getEnd(event) : pending ? event.dueAt : tomorrow,
+    locked ? getEnd(event) : pending ? event.startsAt : reminderPending ? event.dueAt : tomorrow,
   );
   if (!event.done && next > now && next - now < 2_147_000_000) {
     refreshHandle = setTimeout(
@@ -1536,6 +1542,7 @@ function renderMission() {
 }
 async function snooze() {
   const event = eventFor();
+  if (busy) return;
   if (!event || !canSnooze(event)) {
     if (event) renderMission();
     return;
@@ -1548,13 +1555,11 @@ async function snooze() {
   }
   if (screen === "mission" && eventId === event.id) {
     clearPhoto();
-    openCalendar();
+    if (!routeGate()) renderMission();
   }
-  const next = eventFor(event.id)?.dueAt;
-  if (next) toast(`${localTime(next)}에 다시 알려드릴게요.`);
 }
 async function readPhoto(blob, id, jpeg) {
-  if (screen !== "mission" || id !== eventId || eventFor()?.done) return;
+  if (screen !== "mission" || id !== eventId || !canTakePhoto(eventFor())) return;
   const startedAt = performance.now();
   const { question, preset } = eventFor();
   clearPhoto();
@@ -1641,7 +1646,7 @@ async function readPhoto(blob, id, jpeg) {
 let cameraId;
 function takePhoto() {
   const event = eventFor();
-  if (!event || event.done || busy || event.dueAt > Date.now()) return;
+  if (busy || !canTakePhoto(event)) return;
   cameraId = event.id;
   if (android) android.takePhoto(event.id);
   else {
