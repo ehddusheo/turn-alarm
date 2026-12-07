@@ -16,7 +16,7 @@ function resetWorker(current) {
 function modelWorker() {
   if (worker) return worker;
   const current = new Worker(
-    new URL("./photo-model.js?v=1.10.0", import.meta.url),
+    new URL("./photo-model.js?v=1.11.0", import.meta.url),
     {
       type: "module",
     },
@@ -42,7 +42,7 @@ function runModel(payload, update) {
   const id = ++sequence;
   const current = modelWorker();
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => resetWorker(current), 90_000);
+    const timeout = setTimeout(() => resetWorker(current), 150_000);
     jobs.set(id, { resolve, reject, update, timeout });
     current.postMessage({ id, ...payload });
   });

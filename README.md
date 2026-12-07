@@ -1,6 +1,6 @@
 # 한칸
 
-[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.10.0/hankan-photo-test.apk)
+[한칸 캘린더](https://ehddusheo.github.io/turn-alarm/) · [갤럭시용 APK](https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.0/hankan-photo-test.apk)
 
 갤럭시 테스트 앱에서 알림과 **알람 및 리마인더** 권한을 켭니다. 화면이 꺼져 있어도 예정 시각에 알림을 보내고, 알림을 누르면 해당 일정의 사진 미션이 열립니다. 첫 알림만 소리가 나며 10분 미루기는 모든 일정이 하루 한도를 공유합니다. 기본은 하루 2회이며 설정에서 조정할 수 있습니다. 사용 횟수는 기기의 자정에 초기화됩니다. 갤럭시 테스트 앱은 접근성 서비스를 제외한 빌드입니다.
 
@@ -16,7 +16,8 @@
 
 - 일·주·월 화면 전환은 [Google Calendar](https://support.google.com/calendar/answer/6110849?co=GENIE.Platform%3DAndroid&hl=en-AS), 블록형 주간 시간표는 [에브리타임](https://play.google.com/store/apps/details?hl=ko&id=com.everytime.v2), 사진 미션의 단순한 화면 흐름은 [Alarmy](https://alarmy-android.zendesk.com/hc/en-us/articles/50707015082009--New-Alarm-editor-is-here)를 참고했습니다.
 - Android `AlarmManager.setAlarmClock`으로 예약하며 시스템 알림에 일정 ID를 전달합니다. 설정에서 앱을 강제 종료했을 때는 다시 열면 유효한 예약을 재등록합니다.
-- 기본 사진 판독은 [SigLIP 2 Base 384](https://huggingface.co/google/siglip2-base-patch16-384)의 [ONNX 변환본](https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/tree/99f5d40afb5331b81eecee4bb02c360fbb9cdf8a)을 사용합니다. 펼친 책·매트·노트·물 미션은 비교할 장면의 텍스트 벡터를 사전 계산하고, 다른 조건은 같은 다국어 모델에서 텍스트와 사진 벡터를 비교합니다. 이 모델의 토큰 임베딩은 `ai/pack-siglip-text.py`로 패킹했습니다. Android APK에 모델이 포함되어 있고, 웹에서는 처음 필요할 때 다운로드합니다. 촬영 임시 파일은 읽은 뒤 삭제합니다. 초대 코드로 연결하는 별도 [한칸 AI 서버](server/README.md)에서 오류가 생기면 기기에서 판독을 시도합니다.
+- 직접 입력한 사진 조건은 [Liquid AI LFM2.5-VL-450M](https://huggingface.co/onnx-community/LFM2.5-VL-450M-ONNX/tree/24e63007ff1aaafbde27c89eb01a0513f4f61482)에 사진과 시각 조건을 함께 보내 기기에서 판정합니다. 전체 사진을 사용하고, 답이 모호하고 장면 전체가 필수 조건이 아닐 경우 중앙을 확대해 다시 봅니다. 모델의 토큰 임베딩을 표준 ONNX 연산으로 변환하고 디코더 데이터를 여러 웹 자산으로 나눴습니다. 재현에는 `ai/prepare-lfm.py`를 사용합니다.
+- 펼친 책·매트·노트·물과 일반 음료는 [SigLIP 2 Base 384](https://huggingface.co/google/siglip2-base-patch16-384)로 빠르게 비교합니다. 일반 음료는 캔·병·컵을 모두 허용하며, 식품 통조림과 빈 용기도 구분합니다. 음료가 배경과 섞여 애매할 때는 중앙을 다시 봅니다. SigLIP 2는 제목 추천과 장면 판독 모델을 불러올 수 없을 때의 보조 판독에도 사용합니다. Android APK에는 모델이 포함되어 있고, 웹은 첫 사용에 해당 모델의 파일을 받습니다. [별도 AI 베타 서버](server/README.md)를 연결하면 해당 서버를 먼저 사용합니다.
 - [ical.js](https://github.com/kewisch/ical.js/tree/v2.2.1)로 .ics 파일을 읽습니다. 시작은 앞쪽 15분 칸, 종료는 뒤쪽 15분 칸에 맞춰 가져옵니다. 서드파티 라이선스는 `licenses/`에 있습니다.
 
 ## APK 빌드

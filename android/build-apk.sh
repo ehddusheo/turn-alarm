@@ -14,7 +14,8 @@ platform="$sdk/platforms/android-35/android.jar"
 source_dir="$site/android/src/main"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-mkdir -p "$build/generated" "$build/classes" "$build/dex" "$build/assets/ai/v1/runtime"
+runtime="ai/v1/runtime-4.3.2"
+mkdir -p "$build/generated" "$build/classes" "$build/dex" "$build/assets/$runtime"
 manifest="$source_dir/AndroidManifest.xml"
 resources="$source_dir/res"
 photo_test=${TURN_PHOTO_TEST:-0}
@@ -43,11 +44,11 @@ find "$build/classes" -name '*.class' -print > "$build/classes.txt"
 JAVA_HOME="$java" "$tools/d8" --lib "$platform" --min-api 26 --output "$build/dex" @"$build/classes.txt"
 cp "$site/index.html" "$site/turn.css" "$site/turn.js" "$site/vision.js" \
   "$site/photo-model.js" "$site/hankan.svg" "$site/calendar-import.js" "$site/schedule-pattern.js" \
-  "$site/mission-guide.js" "$build/assets/"
+  "$site/mission-guide.js" "$site/scene-judge.js" "$build/assets/"
 cp -R "$site/vendor" "$site/licenses" "$site/fonts" "$build/assets/"
-cp "$site/ai/v1/runtime/transformers.min.js" "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.mjs" \
-  "$site/ai/v1/runtime/ort-wasm-simd-threaded.jsep.wasm" "$build/assets/ai/v1/runtime/"
-cp "$site/ai/v1/siglip2-384-presets.json" "$site/ai/v1/mission-examples.json" "$build/assets/ai/v1/"
+cp "$site/$runtime/transformers.min.js" "$site/$runtime/"ort-wasm-simd-threaded.* "$build/assets/$runtime/"
+cp "$site/ai/v1/siglip2-384-presets.json" "$site/ai/v1/mission-examples.json" \
+  "$site/ai/v1/beverage-evidence.json" "$build/assets/ai/v1/"
 cp -R "$site/ai/v1/models" "$build/assets/ai/v1/models"
 cp "$build/dex/classes.dex" "$build/classes.dex"
 (cd "$build" && zip -q -r unsigned.apk classes.dex assets -x 'assets/ai/v1/models/*/onnx/*' && \

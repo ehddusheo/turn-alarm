@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.10.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.0/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -1210,7 +1210,7 @@ function updateRecommendation(form) {
   draft.timer = setTimeout(async () => {
     let scene;
     try {
-      const { recommendScene } = await import("./vision.js?v=1.10.0");
+      const { recommendScene } = await import("./vision.js?v=1.11.0");
       if (!form.isConnected || draft !== form.missionDraft || ticket !== draft.ticket) return;
       scene = await recommendScene(title);
     } catch {
@@ -1505,7 +1505,7 @@ async function readPhoto(blob, id, jpeg) {
       }
     }
     if (verified === undefined) {
-      const { verifyPhoto } = await import("./vision.js?v=1.10.0");
+      const { verifyPhoto } = await import("./vision.js?v=1.11.0");
       verified = await verifyPhoto(blob, question, preset, (message) => {
         if (photoJob === job) {
           busy = usingFallback ? "기기에서 사진 확인 중…" : message;

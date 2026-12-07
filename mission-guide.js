@@ -229,6 +229,11 @@ const otherScenes = [
 ];
 
 const additionalScenes = {
+  beverage: [
+    "캔·병·컵에 담긴 음료가 보이게",
+    "the drink in its can, bottle, or cup",
+    "a recognizable beverage in a can, bottle, or cup",
+  ],
   piano: [
     "피아노나 키보드의 건반이 보이게",
     "the piano or keyboard keys",
@@ -286,6 +291,10 @@ const additionalScenes = {
   ],
 };
 const clearActivities = [
+  [
+    /음료(?:수)?\s*(?:를\s*)?마시|^(?:탄산\s*)?음료(?:수)?$|\bdrink(?:ing)? (?:a )?(?:soda|soft drink|beverage)\b/i,
+    "beverage",
+  ],
   [/뜨개|코바늘|목도리\s*뜨기/i, "knitting"],
   [/반려식물|화분|식물에\s*물/i, "plant"],
   [/자전거|사이클링/i, "cycling"],
@@ -335,5 +344,6 @@ export function missionFromTitle(value, recommendedScene) {
 }
 
 export function evidenceScene(question) {
+  if (question === additionalScenes.beverage[2]) return "beverage";
   return scenes.find(([, , condition]) => condition === question)?.[1];
 }

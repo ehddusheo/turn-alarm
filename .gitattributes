@@ -1,2 +1,3 @@
 *.onnx binary
 *.onnx_data binary
+*.onnx_data_* binary
