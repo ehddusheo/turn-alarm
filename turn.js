@@ -5,6 +5,7 @@ import {
   repeatLabel,
 } from "./schedule-pattern.js";
 import { missionFromTitle } from "./mission-guide.js";
+import { createWebReminders } from "./web-reminders.js";
 
 const app = document.querySelector("#app");
 const calendarInput = document.querySelector("#calendar-input");
@@ -248,9 +249,11 @@ async function mutate(method, payload) {
     return mutateBrowser(method, payload);
   };
   try {
-    return navigator.locks
+    const error = navigator.locks
       ? await navigator.locks.request("hankan-calendar", save)
       : save();
+    if (!error) void webReminders.sync();
+    return error;
   } catch {
     return "일정을 저장하지 못했어요.";
   }
@@ -730,6 +733,15 @@ function dayDeck() {
 function renderWebReminder(now) {
   const slot = app.querySelector("#web-reminder");
   if (!slot || android || document.hidden) return Infinity;
+  const push = webReminders.status();
+  if (push.enabled && push.allowed && push.synced) {
+    if (slot.dataset.reminder) {
+      slot.dataset.reminder = "";
+      slot.replaceChildren();
+    }
+    webReminder = undefined;
+    return Infinity;
+  }
   const current = eventFor(webReminder?.id);
   if (webReminder && (!current || current.done || current.dueAt !== webReminder.dueAt || now >= webReminder.expires)) webReminder = undefined;
   if (!webReminder) {
@@ -945,10 +957,61 @@ function settingsPage() {
       : `<section class="card settings"><h2>웹앱 설치</h2><p>Chrome에서 이 페이지를 열고 메뉴(⋮)에서 <strong>홈 화면에 추가</strong>를 선택하세요.</p></section>`;
   showPage(
     "설정",
-    `${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
+    `${cloud}${content}${android ? "" : webReminderSettings()}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
     "settings",
   );
 }
+function webReminderSettings() {
+  const state = webReminders.status();
+  const description = state.blocked
+    ? "Chrome에서 첫컷 사이트의 알림을 허용해 주세요."
+    : state.pending ? "일정을 알림 서버에 저장하고 있어요."
+    : state.enabled && state.synced && state.allowed
+      ? "화면을 잠그거나 앱을 닫아도 일정 시작 시간에 알려드려요."
+      : state.enabled ? "예약 알림을 다시 연결해 주세요."
+      : "일정 시작 시간에 화면 밖에서도 알림을 받아요.";
+  const connected = state.enabled && state.synced && state.allowed;
+  return `<section class="card settings" id="web-reminder-settings"><h2>예약 알림</h2><p>${state.supported ? description : "갤럭시 Chrome에서 첫컷을 열어 설정할 수 있어요."}</p>
+    ${state.supported ? `<div class="settings-actions">
+      ${!connected ? button(state.enabled ? "알림 다시 연결" : "화면 밖 알림 켜기", "enable-web-reminders", "secondary") : ""}
+      ${connected ? button(state.testing ? "보내는 중…" : "테스트 알림 보내기", "test-web-reminders", "secondary") : ""}
+      ${state.enabled ? button("알림 끄기", "disable-web-reminders", "text") : ""}
+    </div>` : ""}</section>`;
+}
+
+async function changeWebReminders(action) {
+  try {
+    if (action === "enable-web-reminders") {
+      if (await webReminders.enable()) toast("예약 알림을 켰어요.");
+      else toast("일정 알림 연결을 확인해 주세요.");
+    } else if (action === "test-web-reminders") {
+      await webReminders.test();
+      toast("테스트 알림을 보냈어요.");
+    } else {
+      await webReminders.disable();
+      toast("화면 밖 알림을 껐어요.");
+    }
+  } catch (error) {
+    toast(webReminders.message(error));
+  } finally {
+    refreshWebReminderSettings();
+  }
+}
+
+function refreshWebReminderSettings() {
+  const section = app.querySelector("#web-reminder-settings");
+  if (section) section.outerHTML = webReminderSettings();
+  else if (screen === "calendar") updateCalendarTiming();
+}
+
+function openWebReminder(id, test) {
+  if (test) return toast("테스트 알림이 도착했어요.");
+  try { loadBrowserState(localStorage.getItem(key)); } catch { /* Keep the loaded calendar. */ }
+  refreshEvents();
+  if (eventFor(id)) openMission(id);
+  else toast("이 브라우저에 저장된 일정을 찾을 수 없어요.");
+}
+
 const photoFeedback = {
   one_page: "책의 양쪽 페이지와 가운데 접힌 부분이 보이게 찍어 주세요.",
   closed_book: "책을 펼친 뒤 속 페이지가 보이게 찍어 주세요.",
@@ -2836,6 +2899,8 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "focus") android?.setupFocus?.();
   if (action === "permissions") android?.setupAlarms();
+  if (["enable-web-reminders", "test-web-reminders", "disable-web-reminders"].includes(action))
+    return changeWebReminders(action);
   if (action === "import") {
     if (android?.pickCalendar) android.pickCalendar();
     else {
@@ -2961,8 +3026,26 @@ app.addEventListener("submit", (event) => {
   if (event.target.id === "import-form") saveImport(event.target);
   if (event.target.id === "openai-form") registerOpenAi(event.target);
 });
+const webReminders = android ? null : createWebReminders(() => {
+  try {
+    const state = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(state) ? state : state?.events || [];
+  } catch { return browserEvents; }
+}, refreshWebReminderSettings, openWebReminder);
 refreshEvents();
 openCalendar();
+if (webReminders) {
+  void webReminders.sync();
+  const launch = new URL(location.href);
+  const id = launch.searchParams.get("notification-mission");
+  const test = launch.searchParams.get("notification-test") === "1";
+  if (id || test) {
+    launch.searchParams.delete("notification-mission");
+    launch.searchParams.delete("notification-test");
+    history.replaceState(history.state, "", launch);
+    openWebReminder(id, test);
+  }
+}
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && screen === "calendar") updateCalendarTiming();
 });

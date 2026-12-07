@@ -45,3 +45,9 @@
 앱에서 **연결 해제**를 선택하면 기기의 토큰이 삭제됩니다. 해당 키의 사용을 중지하려면 OpenAI 프로젝트에서 키를 삭제합니다. 서버의 `HANKAN_REGISTRATION_KEY`를 교체하면 그 서버에서 발급받은 기기의 토큰을 다시 등록해야 합니다.
 
 [Cloudflare Worker 비밀 값 설정](https://developers.cloudflare.com/workers/configuration/secrets/) · [OpenAI API 키 보안](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)
+
+## 웹앱 예약 알림
+
+웹앱은 **설정 → 예약 알림 → 화면 밖 알림 켜기**에서 Chrome 알림 권한을 요청합니다. 앱을 닫은 상태에서는 서비스 워커가 Web Push를 받아 알림을 표시합니다. 테스트 알림은 설정에서 보낼 수 있습니다. 일정 이름과 사진은 기기에 두고, 예약 서버에는 알림 구독과 일정 ID, 시작 시각을 등록합니다.
+
+기존 첫컷 Supabase 프로젝트에 `server/supabase/push.sql`을 적용합니다. `push.ts`를 별도 Edge Function인 `firstcut-push`의 `index.ts`로 배포합니다. Web Push의 공개 키와 비밀 키를 `FIRSTCUT_PUSH_PUBLIC`과 `FIRSTCUT_PUSH_PRIVATE`에 등록합니다. `FIRSTCUT_PUSH_DISPATCH`에 임의의 32바이트 비밀값을 16진수로 등록하고, Supabase Vault에도 같은 값을 `firstcut_push_dispatch`로 등록합니다. 이후 `push-jobs.sql`을 실행합니다. 예약이 도래한 시점에만 Edge Function이 호출되며, Cron이 15초 간격으로 대기 일정을 확인합니다.
