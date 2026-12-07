@@ -1,4 +1,4 @@
-import { betaLedger, betaMember } from "./beta-usage.mjs";
+import { betaLedger, betaMember, tokenFingerprint } from "./beta-usage.mjs";
 export { BetaUsage } from "./beta-usage.mjs";
 
 const model = "gpt-6.1-terra";
@@ -212,10 +212,11 @@ async function route(request, env, upstream) {
   const register = pathname === "/register" && request.method === "POST";
   const verify = pathname === "/verify" && request.method === "POST";
   const beta = pathname === "/beta/verify" && request.method === "POST";
+  const connect = pathname === "/beta/connect" && request.method === "POST";
   const status = pathname === "/beta/status" && request.method === "POST";
   const summary = pathname === "/beta/admin/usage" && request.method === "POST";
   const health = pathname === "/health" && request.method === "GET";
-  if (!register && !verify && !health && !beta && !status && !summary)
+  if (!register && !verify && !health && !beta && !status && !summary && !connect)
     return json(404, { error: "not_found" });
   if (health)
     return json(200, {
@@ -226,6 +227,23 @@ async function route(request, env, upstream) {
     });
 
   const authorization = request.headers.get("Authorization") || "";
+  if (connect) {
+    const { link } = (await readPayload(request, 512)) || {};
+    if (
+      request.headers.get("Origin") !== betaOrigin ||
+      typeof link !== "string" ||
+      !/^[A-Za-z0-9_-]{32,64}$/.test(link) ||
+      !(Date.parse(env.HANKAN_CONNECT_EXPIRES) > Date.now()) ||
+      (await tokenFingerprint(link)) !== env.HANKAN_CONNECT_HASH
+    ) return json(401, { error: "invalid_connect_link" });
+    if (!env.OPENAI_API_KEY || !env.HANKAN_CONNECT_ACCESS)
+      return json(503, { error: "unconfigured" });
+    const member = await betaMember(env.HANKAN_CONNECT_ACCESS, env);
+    if (!member) return json(401, { error: "invalid_connect_link" });
+    const result = await betaLedger(env, "/status", member);
+    if (!result.ok) return json(503, { error: "unconfigured" });
+    return json(200, { ...(await result.json()), access: env.HANKAN_CONNECT_ACCESS });
+  }
   if (summary) {
     if (
       !env.HANKAN_ADMIN_TOKEN ||

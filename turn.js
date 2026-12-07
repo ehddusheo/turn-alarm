@@ -257,7 +257,7 @@ function mutateBrowser(method, payload) {
       return "일정 시간은 24시간 이내로 설정해 주세요.";
     payload = { id: placement === "copy" ? "" : source.id, title, instruction, question, preset, autoMission, startsAt: start, endsAt: end };
   }
-  const event = eventFor(method === "save" ? payload.id : payload);
+  const event = eventFor(method === "save" || method === "complete" ? payload.id : payload);
   if (method === "save" && payload.placement === "shape") {
     const error = reshapeBrowser(payload);
     if (error) return error;
@@ -318,8 +318,10 @@ function mutateBrowser(method, payload) {
         item.id !== payload &&
         !(method === "removeFuture" && followsSeries(item, event)),
     );
-  } else if (method === "complete" && event && !event.done) event.done = true;
-  else if (method === "snooze" && event && canSnooze(event)) {
+  } else if (method === "complete" && event && !event.done) {
+    event.done = true;
+    event.photoResult = payload.photoResult;
+  } else if (method === "snooze" && event && canSnooze(event)) {
     const day = today();
     browserSnoozeDays[day] = (browserSnoozeDays[day] || 0) + 1;
     event.snoozes = (event.snoozes || 0) + 1;
@@ -527,6 +529,16 @@ function showScheduleList(day, group) {
   if (!dialog.open) dialog.showModal();
   else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
 }
+function photoResultText(result) {
+  if (!result?.model) return "";
+  const model = result.model === "gpt-6.1-terra" ? "GPT-6.1 Terra" : result.model;
+  return [
+    model,
+    Number.isInteger(result.tokens) ? `${result.tokens}토큰` : "",
+    Number.isFinite(result.ms) ? `${(result.ms / 1000).toFixed(1)}초` : "",
+  ].filter(Boolean).join(" · ");
+}
+
 function openSchedule(id) {
   const row = eventFor(id);
   const dialog = app.querySelector("#schedule-sheet");
@@ -544,6 +556,7 @@ function openSchedule(id) {
     </header>
     <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}–${dayKey(getEnd(row)) !== dayKey(row.startsAt) ? "다음 날 " : ""}${localTime(getEnd(row))}${row.repeat ? ` · ${esc(repeatLabel(row.repeat, dayNames))}` : ""}</p>
     <p class="sheet-condition" dir="auto">${row.done ? "사진 미션 완료" : esc(row.instruction)}</p>
+    ${row.photoResult ? `<p class="sheet-caption">${esc(photoResultText(row.photoResult))}</p>` : ""}
     <div class="sheet-actions">
       ${iconButton("copy", "duplicate", "일정 복사", "sheet-copy", row.id)}
       ${row.done ? "" : button(`${icon("edit")} 일정 수정`, "edit", active ? "secondary" : "primary", row.id)}
@@ -811,6 +824,7 @@ function openAiError(code) {
     directory:
       "한칸 판독 서버 정보를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
     invalid_invite: "한칸 베타 초대 코드를 확인해 주세요.",
+    invalid_connect_link: "한칸 개인 연결 링크가 만료되었거나 올바르지 않아요.",
     provider_auth: "현재 한칸 AI를 준비 중이에요. 잠시 뒤 다시 시도해 주세요.",
     rate_limit: "한칸 AI 사용량이 몰렸어요. 잠시 뒤 다시 찍어 주세요.",
     billing_required: "운영자 API 잔액이 부족해요.",
@@ -849,12 +863,30 @@ function openAiRequest(action, ...args) {
 window.turnOpenAiResult = (request, result) => {
   openAiJobs.get(request)?.(JSON.parse(result));
 };
-let webBeta;
-if (!android) {
-  try {
-    webBeta = JSON.parse(sessionStorage.getItem("hankan-beta-access"));
-  } catch {
-    /* Start a fresh browser session. */
+const webBetaKey = "hankan-beta-access";
+const webBetaStorage = ["localStorage", "sessionStorage"];
+
+function loadWebBeta() {
+  for (const type of webBetaStorage) {
+    try {
+      const state = JSON.parse(window[type].getItem(webBetaKey));
+      if (state?.code) return state;
+    } catch {
+      // Another storage area may be available in the embedded browser.
+    }
+  }
+}
+
+let webBeta = !android ? loadWebBeta() : undefined;
+function setWebBeta(state) {
+  webBeta = state;
+  for (const type of webBetaStorage) {
+    try {
+      if (state) window[type].setItem(webBetaKey, JSON.stringify(state));
+      else window[type].removeItem(webBetaKey);
+    } catch {
+      // The active tab retains its in-memory connection if storage is blocked.
+    }
   }
 }
 
@@ -881,7 +913,7 @@ async function betaFetch(origin, path, code, payload) {
       credentials: "omit",
       redirect: "error",
       headers: {
-        Authorization: `Bearer ${code}`,
+        ...(code ? { Authorization: `Bearer ${code}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
@@ -911,36 +943,53 @@ async function activateWebBeta(code) {
     const origin = await webBetaAddress();
     if (!origin) return { error: "directory" };
     const result = await betaFetch(origin, "status", code, {});
-    if (result.active) {
-      webBeta = { origin, code };
-      try {
-        sessionStorage.setItem("hankan-beta-access", JSON.stringify(webBeta));
-      } catch {
-        // The active tab can still verify photos when storage is unavailable.
-      }
-    }
+    if (result.active) setWebBeta({ origin, code });
     return result;
   } catch {
     return { error: "network" };
   }
 }
 
+async function useWebBetaLink(link) {
+  try {
+    const origin = await webBetaAddress();
+    if (!origin) return { error: "directory" };
+    const result = await betaFetch(origin, "connect", "", { link });
+    if (result.active && /^hc1\.[A-Za-z0-9_-]{24,64}$/.test(result.access)) {
+      setWebBeta({ origin, code: result.access });
+      return { active: true };
+    }
+    return { error: result.error || "invalid_connect_link" };
+  } catch {
+    return { error: "network" };
+  }
+}
+
 async function connectWebBetaFromLink() {
-  if (android || !location.hash.startsWith("#ai=")) return;
-  const code = location.hash.slice(4);
-  history.replaceState(history.state, "", location.pathname + location.search);
+  if (android) return;
+  const url = new URL(location.href);
+  const link = url.searchParams.get("connect");
+  const code = url.hash.startsWith("#ai=") ? url.hash.slice(4) : "";
+  if (!link && !code) return;
   showPage(
     "한칸 AI",
     '<section class="card settings" role="status">AI 연결 중…</section>',
     "openai",
   );
-  const result = await activateWebBeta(code);
+  const result = link ? await useWebBetaLink(link) : await activateWebBeta(code);
   if (result.active) {
+    url.searchParams.delete("connect");
+    if (code) url.hash = "";
+    history.replaceState(history.state, "", url);
     if (screen === "openai") openCalendar();
     toast("한칸 AI를 연결했어요.");
   } else {
-    if (screen === "openai") settingsPage();
-    toast(openAiError(result.error));
+    if (screen === "openai")
+      showPage(
+        "한칸 AI",
+        `<section class="card settings"><p role="status">${esc(openAiError(result.error))}</p>${button("다시 연결", "retry-ai-link", "primary")}</section>`,
+        "openai",
+      );
   }
 }
 
@@ -1448,7 +1497,11 @@ function renderMission() {
     outcome ||
     (pending && !event.done
       ? `${localTime(event.dueAt)}부터 촬영할 수 있어요.`
-      : "");
+      : event.done
+        ? photoResultText(event.photoResult)
+        : !android
+          ? betaConnected() ? "한칸 AI로 판독" : "기기 내 판독"
+          : "");
   const tools =
     !locked && !busy
       ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("edit", "edit", "일정 수정")}</div>`
@@ -1510,6 +1563,7 @@ async function snooze() {
 }
 async function readPhoto(blob, id, jpeg) {
   if (screen !== "mission" || id !== eventId || eventFor()?.done) return;
+  const startedAt = performance.now();
   const { question, preset } = eventFor();
   clearPhoto();
   const job = {};
@@ -1520,6 +1574,7 @@ async function readPhoto(blob, id, jpeg) {
   try {
     let verified;
     let feedback;
+    let cloudUsage;
     let usingFallback = false;
     if (betaConnected() && (jpeg || !android)) {
       const result = android
@@ -1528,8 +1583,9 @@ async function readPhoto(blob, id, jpeg) {
       if (!result.error) {
         verified = result.decision === "pass";
         feedback = photoFeedback[result.decision];
+        cloudUsage = result.usage || { model: "한칸 AI" };
       } else {
-        usingFallback = [
+        usingFallback = android && [
           "billing_required",
           "rate_limit",
           "beta_limit",
@@ -1551,7 +1607,15 @@ async function readPhoto(blob, id, jpeg) {
     }
     if (photoJob !== job || eventId !== id || screen !== "mission") return;
     if (verified) {
-      const error = await mutate("complete", id);
+      const { model, input, output } = cloudUsage || {};
+      const photoResult = {
+        model: model || "기기 내 판독",
+        tokens: cloudUsage
+          ? Number.isInteger(input) && Number.isInteger(output) ? input + output : null
+          : 0,
+        ms: Math.round(performance.now() - startedAt),
+      };
+      const error = await mutate("complete", android ? id : { id, photoResult });
       if (error) throw new Error(error);
       if (photoJob !== job || eventId !== id || screen !== "mission") return;
       clearPhoto();
@@ -2074,13 +2138,13 @@ app.addEventListener("click", async (event) => {
   if (action === "today") openCalendar(today());
   if (action === "settings") settingsPage();
   if (action === "openai") openAiPage();
+  if (action === "retry-ai-link") connectWebBetaFromLink();
   if (action === "cost") costPage();
   if (action === "clear-openai") {
     if (android) {
       if (android.clearOpenAi()) settingsPage();
     } else {
-      webBeta = undefined;
-      sessionStorage.removeItem("hankan-beta-access");
+      setWebBeta(undefined);
       settingsPage();
     }
   }

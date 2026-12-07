@@ -78,14 +78,18 @@ export function betaLedger(env, path, body) {
   );
 }
 
-export async function betaMember(token, env) {
-  if (!/^hc1\.[A-Za-z0-9_-]{24,64}$/.test(token)) return null;
+export async function tokenFingerprint(token) {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
   );
-  const hash = Array.from(digest, (byte) =>
+  return Array.from(digest, (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+export async function betaMember(token, env) {
+  if (!/^hc1\.[A-Za-z0-9_-]{24,64}$/.test(token)) return null;
+  const hash = await tokenFingerprint(token);
   let invites;
   try {
     invites = JSON.parse(env.HANKAN_BETA_INVITES || "{}");
