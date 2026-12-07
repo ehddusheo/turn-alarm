@@ -212,7 +212,6 @@ let outcome = "";
 let noticeTimer;
 let refreshHandle;
 let importRows = [];
-let placement;
 let painting;
 let layoutPending = false;
 const calendarPositions = new Map();
@@ -260,19 +259,6 @@ async function mutate(method, payload) {
 }
 function mutateBrowser(method, payload) {
   const previous = browserState();
-  if (method === "save" && payload.placement && !["shape", "paint"].includes(payload.placement)) {
-    const source = eventFor(payload.id);
-    const { placement, startsAt } = payload;
-    if (!source) return "일정을 찾을 수 없어요.";
-    if (!["copy", "move", "resize"].includes(placement)) return "일정 상태를 확인해 주세요.";
-    if (placement !== "copy" && !movable(source)) return "아직 시작하지 않은 일정만 옮길 수 있어요.";
-    const { title, instruction, question, preset, autoMission } = source;
-    const start = placement === "resize" ? source.startsAt : startsAt;
-    const end = placement === "resize" ? payload.endsAt : startsAt + getEnd(source) - source.startsAt;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 24 * 60 * minute)
-      return "일정 시간은 24시간 이내로 설정해 주세요.";
-    payload = { id: placement === "copy" ? "" : source.id, title, instruction, question, preset, autoMission, startsAt: start, endsAt: end };
-  }
   const event = eventFor(method === "save" || method === "complete" ? payload.id : payload);
   if (method === "save" && ["shape", "paint"].includes(payload.placement)) {
     const error = reshapeBrowser(payload);
@@ -526,6 +512,8 @@ function schedulePanel(dialog) {
 
 function restoreSchedulePanel(dialog, panel) {
   dialog.dataset.view = panel.view;
+  dialog.style.removeProperty("--keyboard-inset");
+  dialog.style.removeProperty("--visible-height");
   dialog.innerHTML = panel.html;
   if (!dialog.open) showDialog(dialog);
   else dialog.querySelector(".sheet-head button")?.focus({ preventScroll: true });
@@ -543,8 +531,8 @@ function showCalendarMenu() {
   showSchedulePanel(dialog, "menu", `<header class="sheet-head"><h2 id="schedule-sheet-title">캘린더 메뉴</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     <div class="sheet-rows calendar-menu">
       ${button(`${icon("calendar")} 오늘로 이동`, "today")}
-      ${mode === "month" || placement ? "" : button(`${icon("list")} 선택한 날짜의 일정 목록`, "day-list")}
-      ${mode === "month" || placement ? "" : button(`${icon("calendar")} 월간 달력`, "calendar-mode", "", "month")}
+      ${mode === "month" ? "" : button(`${icon("list")} 선택한 날짜의 일정 목록`, "day-list")}
+      ${mode === "month" ? "" : button(`${icon("calendar")} 월간 달력`, "calendar-mode", "", "month")}
       ${button(`${icon("settings")} 설정`, "settings")}
     </div>`);
 }
@@ -553,7 +541,7 @@ function showScheduleList(day, group, completedOnly = false) {
   const rows = group ? group.items.map(({ row }) => row) : eventsOn(day).filter((row) => !completedOnly || row.done);
   showSchedulePanel(dialog, "list", `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "완료한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
-    <div class="sheet-rows">${rows.length ? rows.map((row) => `<div class="quick-row">${scheduleRow(row, "open")}${row.done ? "" : iconButton("edit", "edit", `${row.title} 일정 수정`, "", row.id)}${iconButton("more", "schedule-actions", `${row.title} 일정 동작`, "", row.id)}</div>`).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
+    <div class="sheet-rows">${rows.length ? rows.map((row) => scheduleRow(row, "open")).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
     ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`);
 }
 function photoResultText(result) {
@@ -575,35 +563,79 @@ function openSchedule(id) {
       ${dialog.open ? iconButton("previous", "sheet-back", "이전 일정 화면으로 돌아가기") : ""}
       <span class="tone-icon ${presetClass(row.preset)}">${row.done ? icon("check") : missionIcon(row.preset)}</span>
       <h2 id="schedule-sheet-title">${esc(row.title)}</h2>
-      ${iconButton("more", "schedule-actions", "일정 동작", "", row.id)}
       ${iconButton("close", "close-sheet", "닫기")}
     </header>
     <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}–${dayKey(getEnd(row)) !== dayKey(row.startsAt) ? "다음 날 " : ""}${localTime(getEnd(row))}${row.repeat ? ` · ${esc(repeatLabel(row.repeat, dayNames))}` : ""}</p>
     <p class="sheet-condition" dir="auto">${row.done ? "사진 미션 완료" : esc(row.instruction)}</p>
     ${row.photoResult ? `<p class="sheet-caption">${esc(photoResultText(row.photoResult))}</p>` : ""}
     <div class="sheet-actions">
-      ${iconButton("copy", "duplicate", "일정 복사", "sheet-copy", row.id)}
-      ${row.done ? "" : button(`${icon("edit")} 일정 수정`, "edit", active ? "secondary" : "primary", row.id)}
+      ${row.done ? "" : button(`${icon("edit")} 내용 수정`, "edit-schedule-fields", "secondary", row.id)}
       ${row.done ? "" : button(`${icon("camera")} 사진 미션`, "open-mission", active ? "primary" : "secondary", row.id)}
     </div>`);
 }
-function showScheduleActions(id) {
-  const row = eventFor(id);
+function showScheduleFields({ row, range }) {
   const dialog = app.querySelector("#schedule-sheet");
-  if (!row || !dialog) return;
-  showSchedulePanel(dialog, "actions", `<header class="sheet-head event-sheet-head">
-    ${dialog.open ? iconButton("previous", "sheet-back", "이전 일정 화면으로 돌아가기") : ""}
-    <span class="tone-icon ${presetClass(row.preset)}">${missionIcon(row.preset)}</span>
-    <h2 id="schedule-sheet-title">${esc(row.title)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
-    <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}</p>
-    <div class="quick-actions">
-      ${!row.done && mode === "week" ? button(`${icon("paint")} 범위 편집`, "paint-edit", "secondary", id) : ""}
-      ${movable(row) ? button(`${icon("move")} 이동`, "place-move", "secondary", id) : ""}
-      ${button(`${icon("copy")} 복사`, "place-copy", "secondary", id)}
-      ${row.done ? "" : button(`${icon("edit")} 수정`, "edit", "secondary", id)}
-      ${button(`${icon("trash")} 삭제`, "remove", "secondary danger", id)}
-    </div>`);
+  if (!dialog || row?.done) return;
+  if (row?.painted) {
+    const members = shapeMembers(row);
+    if (members.some((item) => item.done)) return toast("완료한 미션이 있는 일정이에요.");
+    range = { members, slots: members.map(scheduleSlot) };
+  }
+  showSchedulePanel(dialog, "fields", `<header class="sheet-head">
+    <h2 id="schedule-sheet-title">${row ? "일정 내용" : "일정 입력"}</h2>
+    ${iconButton("close", "sheet-back", "입력 닫기")}
+    </header>
+    <form id="schedule-fields-form" class="form schedule-fields">
+      <label>일정 이름<input name="title" placeholder="예: 저녁 독서" required maxlength="60" value="${esc(row?.title)}" autocomplete="off"></label>
+      <label>사진 조건<textarea name="condition" rows="2" maxlength="160" dir="auto" placeholder="일정 이름을 입력하면 추천돼요" required></textarea></label>
+      <p class="schedule-fields-error" role="status" hidden></p>
+      <button class="button primary" type="submit">저장</button>
+    </form>`);
+  const form = dialog.querySelector("#schedule-fields-form");
+  form.scheduleFields = { row, range };
+  setMissionSource(form, row);
+  positionScheduleFields();
 }
+
+async function saveScheduleFields(form) {
+  if (layoutPending) return;
+  const { row, range } = form.scheduleFields;
+  const title = form.elements.title.value.trim();
+  const condition = formMission(form);
+  const feedback = form.querySelector(".schedule-fields-error");
+  if (!title || !condition) {
+    feedback.textContent = "일정 이름과 사진 조건을 확인해 주세요.";
+    feedback.hidden = false;
+    return;
+  }
+  const mission = { ...condition, title };
+  const payload = range ? paintPayload(range, mission)
+    : { id: row.id, startsAt: row.startsAt, endsAt: getEnd(row), ...mission };
+  layoutPending = true;
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  feedback.hidden = true;
+  const error = await mutate("save", payload);
+  layoutPending = false;
+  submit.disabled = false;
+  if (error) {
+    feedback.textContent = error;
+    feedback.hidden = false;
+    return;
+  }
+  refreshEvents();
+  if (form.isConnected) openCalendar(selected, true);
+  toast("일정을 저장했어요.");
+}
+
+function positionScheduleFields() {
+  const dialog = app.querySelector('#schedule-sheet[open][data-view="fields"]');
+  if (!dialog || !window.visualViewport) return;
+  const { height, offsetTop } = window.visualViewport;
+  dialog.style.setProperty("--keyboard-inset", `${Math.max(0, window.innerHeight - height - offsetTop)}px`);
+  dialog.style.setProperty("--visible-height", `${height}px`);
+}
+
 function confirmScheduleRemoval(id, editorScope) {
   const row = eventFor(id);
   const dialog = app.querySelector("#schedule-sheet");
@@ -701,7 +733,7 @@ function dayOverview(rows) {
       <strong>일정 한눈에</strong><span>전체 ${rows.length}개 ${icon("next")}</span></button>${iconButton("plus", "add", "일정 추가", "overview-control")}</div>
     <div class="overview-rows">${rows.slice(0, 3).map((row) => `<div class="overview-line"><button type="button" class="overview-row ${presetClass(row.preset)}${row.done ? " is-done" : ""}" data-action="overview-event" data-id="${esc(row.id)}">
       <span class="overview-marker" aria-hidden="true"></span><time>${localTime(row.startsAt)}</time><strong dir="auto">${esc(row.title)}</strong>${row.done ? icon("check") : ""}</button>
-      ${iconButton("more", "schedule-actions", `${row.title} 수정 및 이동`, "overview-control", row.id)}</div>`).join("")}</div>
+      ${iconButton("next", "open", `${row.title} 일정 보기`, "overview-control", row.id)}</div>`).join("")}</div>
     </section>`;
 }
 function isCurrentCard(row, now) {
@@ -844,19 +876,17 @@ function renderCalendar(keepScroll = false) {
   const title = heading();
   const date = atDay(selected);
   const dayMode = mode === "day";
-  const cards = dayMode && !placement && !painting;
+  const cards = dayMode && !painting;
   app.dataset.screen = "calendar";
-  app.classList.toggle("is-placing", Boolean(placement));
   app.classList.toggle("is-painting", Boolean(painting));
   app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>첫컷</strong><small>시작은 사진 한 장</small></span></div><div class="calendar-tabs" role="group" aria-label="보기 전환">${views}</div></div>
     <header class="calendar-bar" aria-label="첫컷 캘린더">
     <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
-    <div class="calendar-tools">${iconButton("more", "calendar-menu", "캘린더 메뉴")}${placement || cards ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
+    <div class="calendar-tools">${iconButton("more", "calendar-menu", "캘린더 메뉴")}${cards ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
     <div id="permissions">${permissionsBanner()}</div>
     ${android ? "" : '<div id="web-reminder" aria-live="polite" data-reminder=""></div>'}
     ${dayMode ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>` : ""}
     ${cards ? dayDeck() : mode === "month" ? monthGrid() : timeGrid()}
-    ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
     ${painting ? paintBar() : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
   syncWebNavigation();
@@ -906,7 +936,7 @@ function switchCalendarMode(id) {
   painting = undefined;
   if (id === "week" && mode === "month") timelineSpan = 7;
   mode = id;
-  if (id === "day" && !placement) selected = today();
+  if (id === "day") selected = today();
   try {
     localStorage.setItem("hankan-calendar-view", mode);
   } catch {
@@ -929,8 +959,6 @@ function showPage(title, body, name, tools = "") {
   clearTimeout(refreshHandle);
   clearGesture();
   rememberCalendarPosition();
-  placement = undefined;
-  app.classList.remove("is-placing");
   enterPage(name);
   painting = undefined;
   app.classList.remove("is-painting");
@@ -1477,6 +1505,7 @@ function setMissionSource(form, source) {
 
 function recommendationStatus(form, text = "") {
   const status = form.querySelector("[data-recommend-status]");
+  if (!status) return;
   status.textContent = text;
   status.hidden = !text;
 }
@@ -1485,7 +1514,8 @@ function updateRecommendation(form) {
   const draft = form.missionDraft;
   clearTimeout(draft.timer);
   const ticket = ++draft.ticket;
-  form.querySelector("[data-action=recommend-reset]").hidden = !draft.manual;
+  const reset = form.querySelector("[data-action=recommend-reset]");
+  if (reset) reset.hidden = !draft.manual;
   recommendationStatus(form);
   if (draft.manual) return;
   const title = form.elements.title.value.trim();
@@ -1704,8 +1734,6 @@ function openMission(id, fromDay) {
   const event = eventFor(id);
   if (!event) return;
   clearGesture();
-  placement = undefined;
-  app.classList.remove("is-placing");
   rememberCalendarPosition();
   const entering = eventId !== id || screen !== "mission";
   enterPage("mission");
@@ -1947,7 +1975,7 @@ function enterPage(name) {
   if (screen !== name && !restoringPage) {
     const dialog = app.querySelector("#schedule-sheet[open]:not([data-view=menu])");
     const sheet = dialog && { panel: schedulePanel(dialog), previous: dialog.previousPanels };
-    pageTrail.push({ screen, selected, eventId, captureDay, sheet, placement, painting });
+    pageTrail.push({ screen, selected, eventId, captureDay, sheet, painting });
   }
   screen = name;
 }
@@ -1956,9 +1984,9 @@ function navigationDepth() {
   const dialog = document.querySelector("dialog[open]");
   const previousPages = pageTrail.reduce((depth, page) =>
     depth + 1 + (page.sheet ? 1 + page.sheet.previous.length : 0) +
-    Number(Boolean(page.placement || page.painting)), 0);
+    Number(Boolean(page.painting)), 0);
   return previousPages + (dialog ? 1 + (dialog.previousPanels?.length || 0) : 0) +
-    Number(Boolean(placement || painting));
+    Number(Boolean(painting));
 }
 
 function syncWebNavigation() {
@@ -1984,7 +2012,6 @@ function restorePage(parent) {
     else if (parent.screen === "mission") openMission(parent.eventId, parent.captureDay);
     else if (parent.screen === "editor") editForm(eventFor(parent.eventId));
     else {
-      placement = parent.placement;
       painting = parent.painting;
       openCalendar(parent.selected, true);
     }
@@ -2012,8 +2039,6 @@ window.turnBack = () => {
     else dialog.close();
   } else if (painting) {
     cancelPainting();
-  } else if (placement) {
-    cancelPlacement();
   } else if (screen !== "calendar") {
     const parent = pageTrail.pop();
     const day = screen === "mission" ? captureDay || selected : selected;
@@ -2156,49 +2181,11 @@ function pressedEventId(target, x) {
 
 function openPressActions(target, x) {
   if (target.dataset.action === "overlap") overlapSheet(target.dataset.id, target.dataset.day);
-  else showScheduleActions(pressedEventId(target, x));
-}
-
-function beginPlacement(kind, id) {
-  const row = eventFor(id);
-  if (!row || (kind === "move" && !movable(row))) return;
-  placement = { kind, id };
-  if (mode === "month") mode = "day";
-  selected = dayKey(row.startsAt);
-  renderCalendar(true);
-}
-
-function cancelPlacement() {
-  placement = undefined;
-  renderCalendar(true);
-}
-
-async function savePlacement(kind, id, startsAt) {
-  if (layoutPending || routeGate()) return;
-  if (kind === "move" && startsAt === eventFor(id)?.startsAt) return cancelPlacement();
-  layoutPending = true;
-  const source = eventFor(id);
-  let board;
-  if (source?.painted) {
-    const members = shapeMembers(source);
-    if (kind === "move" && members.some((row) => row.done)) {
-      layoutPending = false;
-      return toast("완료한 미션이 있는 일정이에요.");
-    }
-    const cells = shiftPaint(cellsFor(members), dayDifference(dayKey(source.startsAt), dayKey(startsAt)),
-      Math.floor((minuteOfDay(startsAt) - minuteOfDay(source.startsAt)) / 15));
-    board = { members: kind === "copy" ? [] : members, slots: slotsForPaint(cells, kind === "copy" ? [] : members) };
+  else {
+    const row = eventFor(pressedEventId(target, x));
+    if (row && !row.done && mode === "week" && target.closest("[data-block]") && startPainting(row)) return;
+    if (row) openSchedule(row.id);
   }
-  const error = await mutate("save", board ? paintPayload(board, kind === "copy" ? source : undefined) : { placement: kind, id, startsAt });
-  layoutPending = false;
-  if (error) return toast(error);
-  placement = undefined;
-  refreshEvents();
-  if (screen === "calendar") {
-    selected = dayKey(startsAt);
-    renderCalendar(true);
-  }
-  toast(kind === "copy" ? "일정을 복사했어요." : "일정을 옮겼어요.");
 }
 
 function slotFromPoint(column, clientY) {
@@ -2497,7 +2484,7 @@ function setPaintTool(tool) {
 }
 
 function startPainting(row, cell) {
-  if (painting || placement || layoutPending || routeGate()) return false;
+  if (painting || layoutPending || routeGate()) return false;
   const members = row ? shapeMembers(row) : [];
   if (members.some((item) => item.done)) {
     toast("완료한 미션이 있는 일정이에요.");
@@ -2528,7 +2515,9 @@ async function savePaintedRange(range, mission, form) {
   if (layoutPending || routeGate()) return;
   layoutPending = true;
   const draft = painting;
-  const submit = form ? app.querySelector(".editor-save") : app.querySelector('[data-action="paint-confirm"]');
+  const submit = form
+    ? form.querySelector('button[type="submit"]') || app.querySelector(".editor-save")
+    : app.querySelector('[data-action="paint-confirm"]');
   if (submit) submit.disabled = true;
   const error = await mutate("save", paintPayload(range, mission));
   layoutPending = false;
@@ -2627,7 +2616,7 @@ function stopGridPointer() {
 }
 
 app.addEventListener("pointerdown", (event) => {
-  if (!event.isPrimary || event.button !== 0 || placement || layoutPending || screen !== "calendar" ||
+  if (!event.isPrimary || event.button !== 0 || layoutPending || screen !== "calendar" ||
       !event.target.closest(".timeline.week, .month-scroll") ||
       event.target.closest(".range-toolbar") || app.querySelector("dialog[open]")) return;
   if (!painting && event.target.closest(".block:not(.painted-block), .overlap-block")) return;
@@ -2681,8 +2670,8 @@ function finishGridPointer(event) {
     suppressedPressUntil = performance.now() + 450;
   if (state.kind === "swipe" && Math.abs(dx) >= 48) movePeriod(dx < 0 ? 1 : -1);
   if (state.kind === "held") {
-    if (state.row) showScheduleActions(state.row.id);
     app.querySelector(".held-event")?.classList.remove("held-event");
+    if (state.row && !startPainting(state.row)) openSchedule(state.row.id);
   }
 }
 app.addEventListener("pointerup", finishGridPointer);
@@ -2701,7 +2690,7 @@ function pinchAxes(touches) {
 }
 
 app.addEventListener("touchstart", (event) => {
-  if (event.touches.length !== 2 || placement || screen !== "calendar" ||
+  if (event.touches.length !== 2 || screen !== "calendar" ||
       !event.target.closest(".timeline.week, .month-scroll")) return;
   if (painting && gridPointer?.baseline) {
     painting.cells = gridPointer.baseline;
@@ -2737,7 +2726,7 @@ app.addEventListener("touchcancel", finishPinch);
 
 app.addEventListener("pointerdown", (event) => {
   if (event.button === 0 && event.isPrimary) suppressedPressUntil = 0;
-  if (gesture || painting || placement || layoutPending || screen !== "calendar" || event.button !== 0 || !event.isPrimary) return;
+  if (gesture || painting || layoutPending || screen !== "calendar" || event.button !== 0 || !event.isPrimary) return;
   const target = pressTarget(event.target);
   if (!target) return;
   const block = target.closest("[data-block]");
@@ -2820,9 +2809,9 @@ app.addEventListener("lostpointercapture", (event) => {
 });
 app.addEventListener("contextmenu", (event) => {
   const target = pressTarget(event.target);
-  if (!target || screen !== "calendar" || placement) return;
+  if (!target || screen !== "calendar") return;
   event.preventDefault();
-  if (!gesture && performance.now() >= suppressedPressUntil && !routeGate()) openPressActions(target, event.clientX);
+  if (!gesture && !gridPointer && performance.now() >= suppressedPressUntil && !routeGate()) openPressActions(target, event.clientX);
 });
 
 app.addEventListener("click", async (event) => {
@@ -2835,8 +2824,6 @@ app.addEventListener("click", async (event) => {
     return;
   }
   const column = event.target.closest("[data-column]");
-  if (placement && column && screen === "calendar")
-    return savePlacement(placement.kind, placement.id, slotFromPoint(column, event.clientY));
   const target = event.target.closest("button[data-action]");
   if (!target) {
     const block = event.target.closest("[data-block]");
@@ -2863,13 +2850,12 @@ app.addEventListener("click", async (event) => {
   if (action === "cycle-span" && !painting) changeRange(1, true);
   if (action === "cycle-clock") changeTimeScale(1, undefined, true);
   if (action === "paint-start") startPainting();
-  if (action === "paint-edit") startPainting(eventFor(id));
   if (action === "paint-cancel") cancelPainting();
   if (action === "paint-tool" && painting) setPaintTool(id);
   if (action === "paint-confirm" && painting?.cells.size) {
     const range = currentPaintRange();
     if (range.members.length) await savePaintedRange(range);
-    else editForm(null, null, null, range);
+    else showScheduleFields({ range });
   }
   if (action === "dismiss-reminder") {
     webReminder = undefined;
@@ -2923,10 +2909,7 @@ app.addEventListener("click", async (event) => {
     if (card) moveDeckTo(track, card);
     else openSchedule(id);
   }
-  if (action === "schedule-actions") showScheduleActions(id);
-  if (action === "place-move") beginPlacement("move", id);
-  if (action === "place-copy") beginPlacement("copy", id);
-  if (action === "cancel-placement") cancelPlacement();
+  if (action === "edit-schedule-fields") showScheduleFields({ row: eventFor(id) });
   if (action === "close-sheet") app.querySelector("#schedule-sheet").close();
   if (action === "sheet-back") window.turnBack();
   if (action === "edit") editForm(eventFor(id || eventId));
@@ -2999,7 +2982,7 @@ app.addEventListener("change", ({ target }) => {
   }
 });
 app.addEventListener("input", ({ target, isComposing }) => {
-  if (target.form?.id === "event-form") {
+  if (target.form?.missionDraft) {
     if (target.name === "title" && !isComposing) updateRecommendation(target.form);
     if (target.name === "condition") {
       target.form.missionDraft.manual = true;
@@ -3017,15 +3000,18 @@ app.addEventListener("input", ({ target, isComposing }) => {
   sheet.querySelector("#template-empty").hidden = matches > 0;
 });
 app.addEventListener("compositionend", ({ target }) => {
-  if (target.name === "title" && target.form?.id === "event-form") updateRecommendation(target.form);
+  if (target.name === "title" && target.form?.missionDraft) updateRecommendation(target.form);
 });
 app.addEventListener("submit", (event) => {
   event.preventDefault();
   if (routeGate()) return;
   if (event.target.id === "event-form") saveForm(event.target);
+  if (event.target.id === "schedule-fields-form") saveScheduleFields(event.target);
   if (event.target.id === "import-form") saveImport(event.target);
   if (event.target.id === "openai-form") registerOpenAi(event.target);
 });
+window.visualViewport?.addEventListener("resize", positionScheduleFields);
+window.visualViewport?.addEventListener("scroll", positionScheduleFields);
 const webReminders = android ? null : createWebReminders(() => {
   try {
     const state = JSON.parse(localStorage.getItem(key));

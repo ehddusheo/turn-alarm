@@ -920,7 +920,7 @@ button.day {
 .week .block:has(.block-handle.w) .block-open { padding-inline: 5px; }
 .block-open,
 .overlap-block,
-.quick-row .schedule-row {
+.sheet-rows .schedule-row {
   -webkit-touch-callout: none;
   user-select: none;
 }
@@ -969,49 +969,6 @@ button.day {
   font-weight: 750;
   pointer-events: none;
 }
-.is-placing .timeline :is(.block, .overlap-block) {
-  pointer-events: none;
-  opacity: 0.62;
-}
-.is-placing .time-column {
-  cursor: crosshair;
-}
-.placement-bar {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 5px 4px 10px;
-  border: 1px solid #e6d8ef;
-  border-radius: 15px;
-  background: #f6eef9;
-  color: var(--brand-strong);
-}
-.placement-bar > span {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 8px;
-}
-.placement-bar > span > span {
-  display: grid;
-  min-width: 0;
-}
-.placement-bar strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.87rem;
-}
-.placement-bar small {
-  font-size: 0.77rem;
-}
-.placement-bar .button {
-  flex: none;
-  min-height: 43px;
-}
-
 .month-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1505,9 +1462,6 @@ input[type="checkbox"] {
   color: white;
   font-size: 0.83rem;
 }
-.shell.is-placing ~ .notice {
-  bottom: calc(66px + env(safe-area-inset-bottom));
-}
 .shell[data-screen="mission"] ~ .notice {
   bottom: calc(130px + env(safe-area-inset-bottom));
 }
@@ -1880,24 +1834,6 @@ input[type="checkbox"] {
 .calendar-menu .button svg {
   color: var(--brand);
 }
-.quick-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.quick-row > .schedule-row {
-  flex: 1;
-  min-width: 0;
-  min-height: 50px;
-}
-.quick-row > .icon,
-.sheet-copy {
-  flex: none;
-  color: var(--brand-strong);
-}
-.quick-row > .icon {
-  width: 40px;
-}
 .quick-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1958,6 +1894,29 @@ input[type="checkbox"] {
 .schedule-sheet > .secondary {
   margin-top: 8px;
 }
+.schedule-sheet[data-view="fields"] {
+  bottom: var(--keyboard-inset, 0px);
+  max-height: calc(var(--visible-height, 100dvh) - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.schedule-fields {
+  gap: 12px;
+  padding-block-start: 4px;
+}
+.schedule-fields textarea {
+  resize: vertical;
+  min-height: 62px;
+}
+.schedule-fields-error {
+  color: var(--danger);
+  font-size: .84rem;
+}
+.schedule-fields .primary {
+  width: 100%;
+  min-height: 44px;
+}
+
 
 .editor-save {
   margin-inline-start: auto;
