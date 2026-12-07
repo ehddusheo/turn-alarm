@@ -893,18 +893,23 @@ async function betaFetch(origin, path, code, payload) {
   }
 }
 
+async function webBetaAddress() {
+  const { origin } = await (
+    await fetch("./server/provider.json", { cache: "no-store" })
+  ).json();
+  if (typeof origin !== "string") return "";
+  return /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(origin) ||
+    origin === "https://oliqosufwcubqaqugodf.supabase.co/functions/v1/hankan-photo"
+    ? origin
+    : "";
+}
+
 async function activateWebBeta(code) {
   if (!/^hc1\.[A-Za-z0-9_-]{24,64}$/.test(code))
     return { error: "invalid_invite" };
   try {
-    const { origin } = await (
-      await fetch("./server/provider.json", { cache: "no-store" })
-    ).json();
-    if (
-      typeof origin !== "string" ||
-      !/^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(origin)
-    )
-      return { error: "directory" };
+    const origin = await webBetaAddress();
+    if (!origin) return { error: "directory" };
     const result = await betaFetch(origin, "status", code, {});
     if (result.active) {
       webBeta = { origin, code };
@@ -949,7 +954,9 @@ async function verifyWebBeta(blob, preset, condition) {
   source.close();
   const image = canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
   try {
-    return await betaFetch(webBeta.origin, "verify", webBeta.code, {
+    const origin = await webBetaAddress();
+    if (!origin) return { error: "directory" };
+    return await betaFetch(origin, "verify", webBeta.code, {
       image,
       preset,
       condition,

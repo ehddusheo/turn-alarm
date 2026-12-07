@@ -1,5 +1,9 @@
 # 한칸 사진 판독 서버
 
+## Supabase 배포
+
+공개 웹은 `provider.json`에 등록된 Supabase Edge Function을 호출합니다. 기능 배포 디렉터리 `supabase/functions/hankan-photo/`에 `server/supabase/edge.ts`를 `index.ts`로 복사하고, `photo-worker.mjs`와 `beta-usage.mjs`를 같은 디렉터리에 넣습니다. `server/supabase/ledger.sql`을 한칸 프로젝트 DB에 적용하고, 서버의 기존 비밀값을 Edge Function Secrets에 등록합니다. `supabase functions deploy hankan-photo --no-verify-jwt --use-api`로 배포하면 서버가 기존 초대 토큰을 검증하고, 사용량은 Postgres에 저장합니다.
+
 ## 운영자 결제형 베타
 
 갤럭시 앱이나 한칸 웹의 **설정 → 초대 코드 입력**에서 발급받은 코드를 한 번 입력합니다. 앱에 OpenAI API 키 입력 화면은 없습니다. 웹에서는 앱 설치 없이 사진 미션을 사용할 수 있습니다. 정시 시스템 알림은 Android 앱에서 사용할 수 있습니다.
