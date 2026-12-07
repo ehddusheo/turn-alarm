@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.13.0/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.14.0/hankan-photo-test.apk";
 const brandMark = '<img src="hankan.svg?v=1.12.0" alt="" width="32" height="32">';
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
@@ -147,6 +147,7 @@ const iconPaths = {
   previous: "M14 6l-6 6 6 6",
   next: "M10 6l6 6-6 6",
   down: "m7 10 5 5 5-5",
+  up: "M12 19V5m-5 5 5-5 5 5",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   close: "M6 6l12 12M18 6L6 18",
@@ -666,36 +667,51 @@ function rememberCalendarPosition() {
   if (content?.dataset.calendarView)
     calendarPositions.set(content.dataset.calendarView, content.scrollTop);
 }
+function dayOverview(rows) {
+  if (!rows.length) return "";
+  return `<section class="day-overview" aria-label="일정 한눈에">
+    <button type="button" class="overview-header" data-action="day-list" aria-label="일정 한눈에, 전체 ${rows.length}개 보기">
+      <strong>일정 한눈에</strong><span>전체 ${rows.length}개 ${icon("next")}</span></button>
+    <div class="overview-rows">${rows.slice(0, 3).map((row) => `<button type="button" class="overview-row ${presetClass(row.preset)}${row.done ? " is-done" : ""}" data-action="overview-event" data-id="${esc(row.id)}">
+      <span class="overview-marker" aria-hidden="true"></span><time>${localTime(row.startsAt)}</time><strong dir="auto">${esc(row.title)}</strong>${row.done ? icon("check") : ""}</button>`).join("")}</div>
+    </section>`;
+}
+function isDeferred(row, now = Date.now()) {
+  return row.snoozes > 0 && row.dueAt > now;
+}
 function dayDeck() {
   const rows = eventsOn(selected);
+  const now = Date.now();
   const cards = rows.filter((row) => !row.done);
+  cards.sort((a, b) => Number(isDeferred(a, now)) - Number(isDeferred(b, now)));
   const done = rows.length - cards.length;
   const completed = done ? button(`${icon("check")} 완료 ${done}개`, "day-completed", "deck-completed") : "";
-  if (!cards.length) return `<section class="day-deck-empty" aria-label="오늘의 사진 카드">
-    ${icon(done ? "check" : "shutter")}
-    <p>${done ? "사진 미션을 모두 마쳤어요." : "이날 일정이 없어요."}</p>${completed}</section>`;
   return `<section class="day-deck" aria-label="사진 미션 카드">
     <div class="capture-track">${cards.map((row) => `<article class="capture-card ${presetClass(row.preset)}">
       <button type="button" class="capture-card-face" data-action="day-photo" data-id="${esc(row.id)}">
-        <time>${localTime(row.startsAt)} – ${localTime(getEnd(row))}</time>
+        <time>${localTime(row.startsAt)} – ${localTime(getEnd(row))}<span class="capture-delay" hidden></span></time>
         <span class="capture-viewfinder">${icon("shutter")}</span>
         <strong dir="auto">${esc(row.title)}</strong>
         <span class="capture-condition" dir="auto">${esc(row.instruction)}</span>
         <span class="capture-caption"></span>
       </button>
+      <button type="button" class="capture-snooze" data-action="day-snooze" data-id="${esc(row.id)}" aria-label="${esc(row.title)}, 10분 미루기" hidden>${icon("up")} 위로 밀어 10분 미루기</button>
       ${iconButton("more", "day-card-details", `${row.title} 일정 상세`, "capture-details", row.id)}
-    </article>`).join("")}</div>
+    </article>`).join("")}
+    <article class="capture-card add-mission-card"><button type="button" class="capture-card-face" data-action="add" aria-label="미션 추가">
+      <span class="capture-viewfinder">${icon("plus")}</span><strong>미션 추가</strong></button></article></div>
     <div class="deck-footer">
-      ${cards.length > 1 ? `<div class="deck-pagination" role="group" aria-label="카드 넘기기">
+      ${cards.length ? `<div class="deck-pagination" role="group" aria-label="카드 넘기기">
         <button type="button" class="icon" data-card-step="-1" aria-label="이전 카드">${icon("previous")}</button>
         <span class="deck-position" role="status"></span>
         <button type="button" class="icon" data-card-step="1" aria-label="다음 카드">${icon("next")}</button>
       </div>` : ""}${completed}
-    </div></section>`;
+    </div>${dayOverview(rows)}</section>`;
 }
 function updateDayCardTiming() {
   clearTimeout(refreshHandle);
   const now = Date.now();
+  const usage = snoozeUsage();
   let next = Infinity;
   for (const card of app.querySelectorAll('[data-action="day-photo"]')) {
     const row = eventFor(card.dataset.id);
@@ -705,17 +721,71 @@ function updateDayCardTiming() {
     card.classList.toggle("capture-pending", !ready);
     card.querySelector(".capture-caption").textContent = label;
     card.setAttribute("aria-label", `${row.title}, ${label}`);
+    card.parentElement.querySelector(".capture-snooze").hidden = !canSnooze(row, usage);
+    const delay = card.querySelector(".capture-delay");
+    const deferred = isDeferred(row, now);
+    delay.hidden = !deferred;
+    delay.textContent = deferred ? `${localTime(row.dueAt)}까지 미룸` : "";
+    if (deferred) next = Math.min(next, row.dueAt);
     if (row.startsAt > now) next = Math.min(next, row.startsAt);
   }
   if (next > now && next - now < 2_147_000_000)
     refreshHandle = setTimeout(updateDayCardTiming, next - now + 40);
+}
+function moveDeckTo(track, card) {
+  track.scrollTo({
+    left: card.offsetLeft - track.firstElementChild.offsetLeft,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+}
+function wireDaySwipe(track) {
+  let swipe;
+  let suppressUntil = 0;
+  track.addEventListener("pointerdown", (event) => {
+    const face = event.target.closest('[data-action="day-photo"]');
+    if (layoutPending || event.button !== 0 || !event.isPrimary || !face) return;
+    const row = eventFor(face.dataset.id);
+    if (!row || !canSnooze(row)) return;
+    swipe = { pointer: event.pointerId, x: event.clientX, y: event.clientY, card: face.parentElement, id: row.id, lifting: false };
+  });
+  track.addEventListener("pointermove", (event) => {
+    if (swipe?.pointer !== event.pointerId) return;
+    const x = Math.abs(event.clientX - swipe.x);
+    const y = swipe.y - event.clientY;
+    if (!swipe.lifting) {
+      if (x > 12 && x >= Math.abs(y)) { swipe = undefined; return; }
+      if (y < 14 || y < x * 1.25) return;
+      swipe.lifting = true;
+      track.setPointerCapture(event.pointerId);
+      swipe.card.classList.add("is-lifting");
+    }
+    swipe.card.style.setProperty("--card-lift", `${-Math.max(0, Math.min(y, 118))}px`);
+  });
+  const release = (event) => {
+    if (swipe?.pointer !== event.pointerId) return;
+    const lifted = swipe;
+    swipe = undefined;
+    if (!lifted.lifting) return;
+    suppressUntil = performance.now() + 450;
+    if (event.type === "pointerup" && lifted.y - event.clientY >= 70) snoozeDayCard(lifted.id, lifted.card);
+    else resetDayLift(lifted.card);
+  };
+  track.addEventListener("pointerup", release);
+  track.addEventListener("pointercancel", release);
+  track.addEventListener("click", (event) => {
+    if (event.detail && performance.now() < suppressUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
 }
 function setupDayDeck() {
   updateDayCardTiming();
   const track = app.querySelector(".capture-track");
   if (!track) return;
   const cards = [...track.children];
-  const ids = cards.map((card) => card.querySelector(".capture-card-face").dataset.id);
+  const ids = cards.map((card) => card.querySelector(".capture-card-face").dataset.id || "");
+  wireDaySwipe(track);
   const day = selected;
   const pager = app.querySelector(".deck-pagination");
   if (!pager) {
@@ -728,6 +798,7 @@ function setupDayDeck() {
   const position = pager.querySelector(".deck-position");
   const previous = pager.querySelector('[data-card-step="-1"]');
   const next = pager.querySelector('[data-card-step="1"]');
+  const overviewRows = [...app.querySelectorAll(".overview-row")];
   const update = () => {
     const index = indexAtScroll();
     dayCardPositions.set(day, { id: ids[index], index });
@@ -735,11 +806,12 @@ function setupDayDeck() {
     if (position.textContent !== label) position.textContent = label;
     previous.disabled = index === 0;
     next.disabled = index === last;
+    for (const row of overviewRows) row.setAttribute("aria-current", String(row.dataset.id === ids[index]));
   };
   const stored = dayCardPositions.get(day);
   const savedIndex = ids.indexOf(stored?.id);
-  const upcoming = ids.findIndex((id) => getEnd(eventFor(id)) > Date.now());
-  const first = savedIndex >= 0 ? savedIndex : stored ? Math.min(stored.index, last) : Math.max(0, upcoming);
+  const upcoming = ids.findIndex((id) => id && getEnd(eventFor(id)) > Date.now());
+  const first = savedIndex >= 0 ? savedIndex : stored ? Math.min(stored.index, last - 1) : Math.max(0, upcoming);
   track.scrollLeft = first * step();
   update();
   track.addEventListener("scroll", update, { passive: true });
@@ -747,7 +819,7 @@ function setupDayDeck() {
     const direction = Number(event.target.closest("[data-card-step]")?.dataset.cardStep);
     if (!direction) return;
     const index = Math.max(0, Math.min(last, indexAtScroll() + direction));
-    track.scrollTo({ left: index * step(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    moveDeckTo(track, cards[index]);
   });
 }
 function renderCalendar(keepScroll = false) {
@@ -1511,6 +1583,7 @@ async function saveForm(form) {
     startsAt = occurrences[0].startsAt;
     endsAt = occurrences[0].endsAt;
   }
+  const existingIds = !eventId && mode === "day" ? new Set(events.map((row) => row.id)) : null;
   submit.disabled = true;
   const error = await mutate("save", {
     id: eventId,
@@ -1525,6 +1598,10 @@ async function saveForm(form) {
   submit.disabled = false;
   if (error) return toast(error);
   refreshEvents();
+  if (existingIds) {
+    const added = events.find((row) => !existingIds.has(row.id) && row.startsAt === startsAt && row.title === title);
+    if (added) dayCardPositions.set(dayKey(startsAt), { id: added.id, index: 0 });
+  }
   if (form.isConnected) openCalendar(dayKey(startsAt), true);
   if (repeat) toast(`반복 일정 ${occurrences.length}회를 저장했어요.`);
 }
@@ -1644,6 +1721,42 @@ async function snooze() {
   if (screen === "mission" && eventId === event.id) {
     clearPhoto();
     if (!routeGate()) renderMission();
+  }
+}
+function resetDayLift(card) {
+  card?.classList.remove("is-lifting");
+  card?.style.removeProperty("--card-lift");
+}
+async function snoozeDayCard(id, card) {
+  const row = eventFor(id);
+  if (!row || !canSnooze(row) || layoutPending || routeGate()) return resetDayLift(card);
+  const day = selected;
+  const faces = [...app.querySelectorAll('[data-action="day-photo"]')];
+  const index = faces.findIndex((face) => face.dataset.id === id);
+  const next = faces.slice(index + 1).concat(faces.slice(0, index)).find((face) => {
+    const candidate = eventFor(face.dataset.id);
+    return candidate && !isDeferred(candidate);
+  });
+  layoutPending = true;
+  try {
+    const error = await mutate("snooze", id);
+    refreshEvents();
+    if (error) {
+      if (card?.isConnected) updateDayCardTiming();
+      return toast(error);
+    }
+    if (card?.isConnected) {
+      card.classList.add("is-tossing");
+      await Promise.allSettled(card.getAnimations().map((animation) => animation.finished));
+    }
+    if (screen !== "calendar" || mode !== "day" || selected !== day || placement) return;
+    dayCardPositions.set(day, { id: next?.dataset.id || "", index: 0 });
+    renderCalendar(true);
+    const updated = eventFor(id);
+    if (updated) toast(`${localTime(updated.dueAt)}까지 미뤘어요.`);
+  } finally {
+    layoutPending = false;
+    resetDayLift(card);
   }
 }
 function showPhotoAchievement({ id, title, url, day }) {
@@ -2269,6 +2382,13 @@ app.addEventListener("click", async (event) => {
   if (action === "overlap") overlapSheet(id, target.dataset.day);
   if (action === "day-list") showScheduleList(selected);
   if (action === "day-completed") showScheduleList(selected, null, true);
+  if (action === "overview-event") {
+    const track = app.querySelector(".capture-track");
+    if (!track) return;
+    const card = [...track.children].find((item) => item.querySelector(".capture-card-face").dataset.id === id);
+    if (card) moveDeckTo(track, card);
+    else openSchedule(id);
+  }
   if (action === "schedule-actions") showScheduleActions(id);
   if (action === "place-move") beginPlacement("move", id);
   if (action === "place-copy") beginPlacement("copy", id);
@@ -2301,7 +2421,9 @@ app.addEventListener("click", async (event) => {
   if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
   if (action === "open-mission") openMission(id);
   if (action === "day-card-details") openSchedule(id);
+  if (action === "day-snooze") snoozeDayCard(id, target.closest(".capture-card"));
   if (action === "day-photo" && screen === "calendar") {
+    if (layoutPending) return;
     const row = eventFor(id);
     if (!row || row.done) return;
     const index = [...app.querySelectorAll(".capture-card-face")].indexOf(target);
