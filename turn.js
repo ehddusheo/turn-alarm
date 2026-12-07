@@ -14,7 +14,7 @@ const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
 const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.5/hankan-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.11.6/hankan-photo-test.apk";
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
   book: [
@@ -145,6 +145,7 @@ const dayAtMinute = (key, minutes) => {
 const iconPaths = {
   previous: "M14 6l-6 6 6 6",
   next: "M10 6l6 6-6 6",
+  down: "m7 10 5 5 5-5",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   close: "M6 6l12 12M18 6L6 18",
@@ -379,16 +380,11 @@ function eventsOn(day) {
 }
 function heading() {
   const date = atDay(selected);
-  if (mode === "day") return `${date.getMonth() + 1}월 ${date.getDate()}일`;
-  if (mode === "month") return `${date.getMonth() + 1}월`;
+  if (mode === "day") return monthDay(selected);
+  if (mode === "month") return `${date.getFullYear()}.${date.getMonth() + 1}`;
   const [from, , , , , , to] = visibleWeek(selected);
-  return `${monthDay(from)} – ${monthDay(to)}`;
-}
-function periodSubtitle() {
-  const date = atDay(selected);
-  return mode === "day"
-    ? `${dayNames[date.getDay()]}요일`
-    : `${date.getFullYear()}년`;
+  const last = from.slice(0, 7) === to.slice(0, 7) ? atDay(to).getDate() : monthDay(to);
+  return `${monthDay(from)}–${last}`;
 }
 function dayButton(day) {
   const weekend = weekday(day) === 0 || weekday(day) === 6;
@@ -400,22 +396,6 @@ function dayButton(day) {
     aria-pressed="${day === selected}"${day === today() ? ' aria-current="date"' : ""}
     aria-label="${dayLabel(day)}"><span class="weekday">${dayNames[weekday(day)]}</span>
     <b>${atDay(day).getDate()}</b><span class="dots" aria-hidden="true">${marks}</span></button>`;
-}
-function nextSchedule() {
-  const now = Date.now();
-  const rows = eventsOn(selected);
-  const next = rows
-    .filter((row) => !row.done && getEnd(row) > now)
-    .sort((a, b) => a.dueAt - b.dueAt)[0];
-  if (!next && rows.length) return "";
-  if (!next)
-    return `<div class="day-summary empty-summary">
-    <span class="tone-icon">${icon("calendar")}</span><p>예정된 일정이 없어요</p></div>`;
-  return `<button type="button" class="day-summary ${presetClass(next.preset)}" data-action="open" data-id="${esc(next.id)}"
-    aria-label="다음 일정 ${esc(next.title)}, ${localTime(next.dueAt)}">
-    <span class="tone-icon">${missionIcon(next.preset)}</span><span class="next-title">
-    <small>${next.dueAt <= now ? "진행 중" : "다음 일정"}</small><strong>${esc(next.title)}</strong></span>
-    <time>${localTime(next.dueAt)}</time><span class="next-chevron">${icon("next")}</span></button>`;
 }
 function groupsFor(day) {
   return overlappingGroups(
@@ -508,6 +488,18 @@ function overlapSheet(id, day) {
   );
   if (!group) return;
   showScheduleList(day, group);
+}
+function showCalendarMenu() {
+  const dialog = app.querySelector("#schedule-sheet");
+  dialog.listView = null;
+  dialog.dataset.view = "menu";
+  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">캘린더 메뉴</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+    <div class="sheet-rows calendar-menu">
+      ${button(`${icon("calendar")} 오늘로 이동`, "today")}
+      ${mode === "month" || placement ? "" : button(`${icon("list")} 선택한 날짜의 일정 목록`, "day-list")}
+      ${button(`${icon("settings")} 설정`, "settings")}
+    </div>`;
+  dialog.showModal();
 }
 function showScheduleList(day, group) {
   const dialog = app.querySelector("#schedule-sheet");
@@ -673,26 +665,25 @@ function rememberCalendarPosition() {
 function renderCalendar(keepScroll = false) {
   clearGesture();
   rememberCalendarPosition();
-  const segment = Object.entries(modes)
+  const views = Object.entries(modes)
     .map(
       ([id, label]) =>
-        `<button type="button" data-action="mode" data-id="${id}" aria-pressed="${id === mode}"${placement && id === "month" ? " disabled" : ""}>${label}</button>`,
+        `<option value="${id}"${id === mode ? " selected" : ""}${placement && id === "month" ? " disabled" : ""}>${label}</option>`,
     )
     .join("");
+  const title = heading();
+  const date = atDay(selected);
+  const dayMode = mode === "day";
   app.dataset.screen = "calendar";
   app.classList.toggle("is-placing", Boolean(placement));
-  app.innerHTML = `<header class="top"><span class="brand"><img src="hankan.svg" alt="">한칸</span>
-    <div class="top-actions">${button("오늘", "today", "today")}
-    ${android ? "" : `<a class="icon top-download" href="${download}" aria-label="갤럭시용 한칸 테스트 앱 설치">${icon("import")}</a>`}
-    ${iconButton("settings", "settings", "설정 및 가져오기")}</div></header>
+  app.innerHTML = `<header class="calendar-bar" aria-label="한칸 캘린더">
+    <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
+    <div class="calendar-tools"><label class="view-picker"><select id="calendar-view" aria-label="캘린더 보기">${views}</select>${icon("down")}</label>
+    ${iconButton("more", "calendar-menu", "캘린더 메뉴")}${placement ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
     <div id="permissions">${permissionsBanner()}</div>
-    <section class="cal-controls" aria-label="캘린더 보기">
-      <div class="period"><div><p class="period-note">${periodSubtitle()}</p><h1>${heading()}</h1></div>
-      <div class="period-nav">${mode === "month" || placement ? "" : iconButton("list", "day-list", "선택한 날짜의 일정 목록", "day-list")}${iconButton("previous", "previous", "이전 기간")}${iconButton("next", "next", "다음 기간")}</div></div>
-      <div class="view-switch" role="group" aria-label="보기 전환">${segment}</div></section>
-    ${mode === "day" ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>${nextSchedule()}` : ""}
+    ${dayMode ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>` : ""}
     ${mode === "month" ? monthGrid() : timeGrid()}
-    <div class="calendar-action">${placement ? `<div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div>` : `<button class="button primary add-schedule" type="button" data-action="add" aria-label="새 일정">${icon("plus")}<span>일정 추가</span></button>`}</div>
+    ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
   const scroller = app.querySelector(".time-scroll, .month-scroll");
   const view = mode === "week" ? visibleWeek(selected)[0] : mode === "month" ? selected.slice(0, 7) : selected;
@@ -2115,15 +2106,7 @@ app.addEventListener("click", async (event) => {
   if (routeGate() && action !== "photo" && action !== "snooze") return;
   if (action === "previous" || action === "next")
     movePeriod(action === "previous" ? -1 : 1);
-  if (action === "mode") {
-    mode = id;
-    try {
-      localStorage.setItem("hankan-calendar-view", mode);
-    } catch {
-      /* View preference is optional. */
-    }
-    renderCalendar();
-  }
+  if (action === "calendar-menu") showCalendarMenu();
   if (action === "select-day") {
     selected = id;
     renderCalendar(mode === "week");
@@ -2203,6 +2186,18 @@ app.addEventListener("click", async (event) => {
   }
 });
 app.addEventListener("change", ({ target }) => {
+  if (target.id === "calendar-view" && Object.hasOwn(modes, target.value)) {
+    if (routeGate()) return;
+    mode = target.value;
+    try {
+      localStorage.setItem("hankan-calendar-view", mode);
+    } catch {
+      /* View preference is optional. */
+    }
+    renderCalendar();
+    app.querySelector("#calendar-view").focus({ preventScroll: true });
+    return;
+  }
   if (target.id === "cost-month") costPage(target.value);
   if (target.form?.id === "event-form") {
     if (target.name === "overnight") renderEditorTimes(target.form);
