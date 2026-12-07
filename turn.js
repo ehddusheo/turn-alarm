@@ -171,7 +171,11 @@ const presetClass = (preset) =>
   Object.hasOwn(presets, preset) ? preset : "custom";
 const iconButton = (name, action, label, cls = "", id = "") =>
   `<button type="button" class="icon ${cls}" data-action="${action}"${id ? ` data-id="${esc(id)}"` : ""} aria-label="${esc(label)}">${icon(name)}</button>`;
-const backButton = iconButton("previous", "back", "캘린더로 돌아가기");
+const backButton = () => {
+  const parent = pageTrail.at(-1);
+  const returnsToCalendar = !parent || (parent.screen === "calendar" && !parent.sheet);
+  return iconButton("previous", "back", returnsToCalendar ? "캘린더로 돌아가기" : "뒤로 가기");
+};
 const button = (label, action, cls = "", id = "") =>
   `<button type="button" class="button ${cls}" data-action="${action}"${id ? ` data-id="${esc(id)}"` : ""}>${label}</button>`;
 const calendarMode = () => {
@@ -186,6 +190,8 @@ if (!Object.hasOwn(modes, mode)) mode = "day";
 let events = [];
 let selected = today();
 let screen = "calendar";
+const pageTrail = [];
+let restoringPage = false;
 let eventId = "";
 let captureDay;
 let photoJob;
@@ -479,30 +485,46 @@ function overlapSheet(id, day) {
   if (!group) return;
   showScheduleList(day, group);
 }
+function showDialog(dialog) {
+  dialog.showModal();
+  syncWebNavigation();
+}
+
+function schedulePanel(dialog) {
+  return { view: dialog.dataset.view, html: dialog.innerHTML };
+}
+
+function restoreSchedulePanel(dialog, panel) {
+  dialog.dataset.view = panel.view;
+  dialog.innerHTML = panel.html;
+  if (!dialog.open) showDialog(dialog);
+  else dialog.querySelector(".sheet-head button")?.focus({ preventScroll: true });
+}
+
+function showSchedulePanel(dialog, view, html) {
+  if (!dialog.open) dialog.previousPanels = [];
+  else dialog.previousPanels.push(schedulePanel(dialog));
+  restoreSchedulePanel(dialog, { view, html });
+  syncWebNavigation();
+}
+
 function showCalendarMenu() {
   const dialog = app.querySelector("#schedule-sheet");
-  dialog.listView = null;
-  dialog.dataset.view = "menu";
-  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">캘린더 메뉴</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+  showSchedulePanel(dialog, "menu", `<header class="sheet-head"><h2 id="schedule-sheet-title">캘린더 메뉴</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     <div class="sheet-rows calendar-menu">
       ${button(`${icon("calendar")} 오늘로 이동`, "today")}
       ${mode === "month" || placement ? "" : button(`${icon("list")} 선택한 날짜의 일정 목록`, "day-list")}
       ${mode === "month" || placement ? "" : button(`${icon("calendar")} 월간 달력`, "calendar-mode", "", "month")}
       ${button(`${icon("settings")} 설정`, "settings")}
-    </div>`;
-  dialog.showModal();
+    </div>`);
 }
 function showScheduleList(day, group, completedOnly = false) {
   const dialog = app.querySelector("#schedule-sheet");
   const rows = group ? group.items.map(({ row }) => row) : eventsOn(day).filter((row) => !completedOnly || row.done);
-  dialog.listView = { day, group, completedOnly };
-  dialog.dataset.view = "list";
-  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "완료한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+  showSchedulePanel(dialog, "list", `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "완료한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
     <div class="sheet-rows">${rows.length ? rows.map((row) => `<div class="quick-row">${scheduleRow(row, "open")}${row.done ? "" : iconButton("edit", "edit", `${row.title} 일정 수정`, "", row.id)}${iconButton("more", "schedule-actions", `${row.title} 일정 동작`, "", row.id)}</div>`).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
-    ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`;
-  if (!dialog.open) dialog.showModal();
-  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
+    ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`);
 }
 function photoResultText(result) {
   if (!result?.model) return "";
@@ -518,12 +540,9 @@ function openSchedule(id) {
   const row = eventFor(id);
   const dialog = app.querySelector("#schedule-sheet");
   if (!row || !dialog) return;
-  if (!dialog.open) dialog.listView = null;
-  const fromList = dialog.listView;
-  dialog.dataset.view = "event";
   const active = canTakePhoto(row);
-  dialog.innerHTML = `<header class="sheet-head event-sheet-head">
-      ${fromList ? iconButton("previous", "sheet-back", "일정 목록으로 돌아가기") : ""}
+  showSchedulePanel(dialog, "event", `<header class="sheet-head event-sheet-head">
+      ${dialog.open ? iconButton("previous", "sheet-back", "이전 일정 화면으로 돌아가기") : ""}
       <span class="tone-icon ${presetClass(row.preset)}">${row.done ? icon("check") : missionIcon(row.preset)}</span>
       <h2 id="schedule-sheet-title">${esc(row.title)}</h2>
       ${iconButton("more", "schedule-actions", "일정 동작", "", row.id)}
@@ -536,18 +555,14 @@ function openSchedule(id) {
       ${iconButton("copy", "duplicate", "일정 복사", "sheet-copy", row.id)}
       ${row.done ? "" : button(`${icon("edit")} 일정 수정`, "edit", active ? "secondary" : "primary", row.id)}
       ${row.done ? "" : button(`${icon("camera")} 사진 미션`, "open-mission", active ? "primary" : "secondary", row.id)}
-    </div>`;
-  if (!dialog.open) dialog.showModal();
-  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
+    </div>`);
 }
 function showScheduleActions(id) {
   const row = eventFor(id);
   const dialog = app.querySelector("#schedule-sheet");
   if (!row || !dialog) return;
-  if (!dialog.open) dialog.listView = null;
-  dialog.dataset.view = "actions";
-  dialog.innerHTML = `<header class="sheet-head event-sheet-head">
-    ${dialog.listView ? iconButton("previous", "sheet-back", "일정 목록으로 돌아가기") : ""}
+  showSchedulePanel(dialog, "actions", `<header class="sheet-head event-sheet-head">
+    ${dialog.open ? iconButton("previous", "sheet-back", "이전 일정 화면으로 돌아가기") : ""}
     <span class="tone-icon ${presetClass(row.preset)}">${missionIcon(row.preset)}</span>
     <h2 id="schedule-sheet-title">${esc(row.title)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}</p>
@@ -556,26 +571,20 @@ function showScheduleActions(id) {
       ${button(`${icon("copy")} 복사`, "place-copy", "secondary", id)}
       ${row.done ? "" : button(`${icon("edit")} 수정`, "edit", "secondary", id)}
       ${button(`${icon("trash")} 삭제`, "remove", "secondary danger", id)}
-    </div>`;
-  if (!dialog.open) dialog.showModal();
-  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
+    </div>`);
 }
 function confirmScheduleRemoval(id, editorScope) {
   const row = eventFor(id);
   const dialog = app.querySelector("#schedule-sheet");
   if (!row || !dialog) return;
-  dialog.removalId = id;
-  dialog.dataset.view = "remove";
   const series = Boolean(row.seriesId) && editorScope == null;
   const following = editorScope === "future";
-  dialog.innerHTML = `<header class="sheet-head"><h2 id="schedule-sheet-title">${following ? "이후 반복 일정까지 삭제할까요?" : "일정을 삭제할까요?"}</h2>${iconButton("close", "sheet-back", "취소")}</header>
+  showSchedulePanel(dialog, "remove", `<header class="sheet-head"><h2 id="schedule-sheet-title">${following ? "이후 반복 일정까지 삭제할까요?" : "일정을 삭제할까요?"}</h2>${iconButton("close", "sheet-back", "취소")}</header>
     <p class="sheet-caption">${esc(row.title)} · ${dayLabel(dayKey(row.startsAt))} ${localTime(row.startsAt)}</p>
     <div class="quick-actions remove-actions">
       ${button(series ? "이 일정만 삭제" : "삭제", following ? "remove-future" : "remove-one", "secondary danger", id)}
       ${series ? button("이후 일정도 삭제", "remove-future", "secondary danger", id) : ""}
-    </div>`;
-  if (!dialog.open) dialog.showModal();
-  else dialog.querySelector(".sheet-head button").focus({ preventScroll: true });
+    </div>`);
 }
 function scheduleRow(event, action) {
   const caption =
@@ -806,6 +815,7 @@ function renderCalendar(keepScroll = false) {
     ${cards ? dayDeck() : mode === "month" ? monthGrid() : timeGrid()}
     ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
+  syncWebNavigation();
   if (cards) return setupDayDeck();
   updateCalendarTiming();
   const scroller = app.querySelector(".time-scroll, .month-scroll");
@@ -830,6 +840,7 @@ function renderCalendar(keepScroll = false) {
 function openCalendar(day = selected, keepScroll = false) {
   clearTimeout(refreshHandle);
   if (routeGate()) return;
+  if (!restoringPage) pageTrail.length = 0;
   selected = day;
   screen = "calendar";
   eventId = "";
@@ -863,9 +874,10 @@ function showPage(title, body, name, tools = "") {
   rememberCalendarPosition();
   placement = undefined;
   app.classList.remove("is-placing");
-  screen = name;
+  enterPage(name);
   app.dataset.screen = name;
-  app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1>${tools}</header><div class="page-content">${body}</div>`;
+  app.innerHTML = `<header class="page-head">${backButton()}<h1>${title}</h1>${tools}</header><div class="page-content">${body}</div>`;
+  syncWebNavigation();
 }
 function settingsPage() {
   const active = betaConnected();
@@ -1177,7 +1189,7 @@ function showTimePicker(form, field) {
     <div class="time-options" role="group" aria-label="시">${Array.from({ length: 24 }, (_, i) => pick(pad(i), "hour", i === Number(hour))).join("")}</div>
     <div class="time-options minute-options" role="group" aria-label="분">${minuteChoices.map((value) => pick(value, "minute", value === minute)).join("")}</div>
     ${button(`${hour}:${minute} 적용`, "apply-time", "primary time-apply")}`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 function renderEditorTimes(form) {
   for (const field of Object.keys(timeLabels)) {
@@ -1285,7 +1297,6 @@ function updateRepeatFields(form) {
 
 function editForm(event, override, template) {
   if (event?.done) return;
-  eventId = event?.id || "";
   const nearest = Math.ceil((Date.now() + minute) / quarter) * quarter;
   const defaultStart =
     selected === today() ? nearest : dayAtMinute(selected, 540);
@@ -1314,6 +1325,7 @@ function editForm(event, override, template) {
     "editor",
     `<button class="button primary editor-save" type="submit" form="event-form">저장</button>`,
   );
+  eventId = event?.id || "";
   const form = app.querySelector("#event-form");
   if (template) applyTemplate(form, template);
   else setMissionSource(form, event);
@@ -1435,7 +1447,7 @@ function chooseTemplate() {
   dialog.innerHTML = `<header class="sheet-head"><h2 id="template-title">기존 일정 불러오기</h2>${iconButton("close", "close-template", "닫기")}</header>
     <label class="sheet-search">일정 검색<input id="template-search" type="search" placeholder="일정 이름" autocomplete="off"></label>
     <div class="sheet-rows">${recent.map((event) => scheduleRow(event, "use-template")).join("")}<p id="template-empty" hidden>찾는 일정이 없어요.</p></div>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 function duplicateEvent(event) {
   if (!event) return;
@@ -1563,14 +1575,16 @@ function openMission(id, fromDay) {
   placement = undefined;
   app.classList.remove("is-placing");
   rememberCalendarPosition();
-  if (eventId !== id || screen !== "mission") {
+  const entering = eventId !== id || screen !== "mission";
+  enterPage("mission");
+  if (entering) {
     clearPhoto();
     captureDay = fromDay;
   }
-  screen = "mission";
   eventId = id;
   selected = dayKey(event.startsAt);
   renderMission();
+  syncWebNavigation();
 }
 function renderMission() {
   clearTimeout(refreshHandle);
@@ -1598,7 +1612,7 @@ function renderMission() {
     : `<div class="mission-actions">
     <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("shutter")}${outcome ? "다시 찍기" : "한 컷 찍고 시작"}</button></div>`;
   app.dataset.screen = "mission";
-  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<div class="brand-lockup mission-brand">${brandMark}<strong>첫컷</strong></div>${tools}</header>
+  app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton()}<div class="brand-lockup mission-brand">${brandMark}<strong>첫컷</strong></div>${tools}</header>
     <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
       <div class="mission-content">
         <div class="mission-inner">
@@ -1648,7 +1662,7 @@ function showPhotoAchievement({ id, title, url, day }) {
     if (day && screen === "mission" && eventId === id) openCalendar(day, true);
   }, { once: true });
   document.body.append(dialog);
-  dialog.showModal();
+  showDialog(dialog);
 }
 async function readPhoto(blob, id, jpeg) {
   if (screen !== "mission" || id !== eventId || !canTakePhoto(eventFor())) return;
@@ -1790,6 +1804,64 @@ window.turnRefreshPermissions = () => {
   if (screen === "mission" && !busy) renderMission();
   if (screen === "settings") settingsPage();
 };
+const initialHistory = !android && history.state?.firstcutNavigation;
+const historySession = initialHistory?.session || (!android && crypto.randomUUID());
+let historyDepth = initialHistory?.depth || 0;
+let changingHistory = false;
+
+function enterPage(name) {
+  if (screen !== name && !restoringPage) {
+    const dialog = app.querySelector("#schedule-sheet[open]:not([data-view=menu])");
+    const sheet = dialog && { panel: schedulePanel(dialog), previous: dialog.previousPanels };
+    pageTrail.push({ screen, selected, eventId, captureDay, sheet, placement });
+  }
+  screen = name;
+}
+
+function navigationDepth() {
+  const dialog = document.querySelector("dialog[open]");
+  const previousPages = pageTrail.reduce((depth, { sheet, placement: slots }) =>
+    depth + 1 + (sheet ? 1 + sheet.previous.length : 0) + Number(Boolean(slots)), 0);
+  return previousPages + (dialog ? 1 + (dialog.previousPanels?.length || 0) : 0) +
+    Number(Boolean(placement));
+}
+
+function syncWebNavigation() {
+  if (android || changingHistory || restoringPage) return;
+  const depth = navigationDepth();
+  if (depth < historyDepth) {
+    changingHistory = true;
+    history.go(depth - historyDepth);
+    return;
+  }
+  // Keep invitation links out of duplicate browser history entries.
+  if (location.hash.startsWith("#ai=") || new URL(location.href).searchParams.has("connect")) return;
+  while (historyDepth < depth) {
+    const firstcutNavigation = { session: historySession, depth: ++historyDepth };
+    history.pushState({ ...history.state, firstcutNavigation }, "");
+  }
+}
+
+function restorePage(parent) {
+  restoringPage = true;
+  try {
+    if (parent.screen === "settings") settingsPage();
+    else if (parent.screen === "mission") openMission(parent.eventId, parent.captureDay);
+    else if (parent.screen === "editor") editForm(eventFor(parent.eventId));
+    else {
+      placement = parent.placement;
+      openCalendar(parent.selected, true);
+    }
+    const dialog = parent.sheet && app.querySelector("#schedule-sheet");
+    if (dialog) {
+      dialog.previousPanels = parent.sheet.previous;
+      restoreSchedulePanel(dialog, parent.sheet.panel);
+    }
+  } finally {
+    restoringPage = false;
+  }
+}
+
 window.turnBack = () => {
   const achievement = document.querySelector(".photo-achievement[open]");
   if (achievement) {
@@ -1799,24 +1871,44 @@ window.turnBack = () => {
   if (routeGate()) return true;
   const dialog = app.querySelector("dialog[open]");
   if (dialog) {
-    if (dialog.dataset.view === "remove" && screen === "calendar")
-      showScheduleActions(dialog.removalId);
-    else if (["event", "actions"].includes(dialog.dataset.view) && dialog.listView)
-      showScheduleList(dialog.listView.day, dialog.listView.group, dialog.listView.completedOnly);
+    const panel = dialog.previousPanels?.pop();
+    if (panel) restoreSchedulePanel(dialog, panel);
     else dialog.close();
-    return true;
-  }
-  if (placement) {
+  } else if (placement) {
     cancelPlacement();
-    return true;
-  }
-  if (screen === "calendar") return false;
-  clearPhoto();
-  if (screen === "import" || screen === "openai" || screen === "cost")
-    settingsPage();
-  else openCalendar(screen === "mission" ? captureDay || selected : selected, true);
+  } else if (screen !== "calendar") {
+    const parent = pageTrail.pop();
+    const day = screen === "mission" ? captureDay || selected : selected;
+    clearPhoto();
+    if (parent) restorePage(parent);
+    else openCalendar(day, true);
+  } else return false;
+  syncWebNavigation();
   return true;
 };
+document.addEventListener("cancel", (event) => {
+  if (!event.target.matches("dialog[open]")) return;
+  event.preventDefault();
+  window.turnBack();
+}, true);
+document.addEventListener("close", syncWebNavigation, true);
+if (!android) window.addEventListener("popstate", ({ state }) => {
+  const entry = state?.firstcutNavigation;
+  const wasChangingHistory = changingHistory;
+  const previousDepth = historyDepth;
+  historyDepth = entry?.session === historySession ? entry.depth : 0;
+  changingHistory = true;
+  if (!wasChangingHistory && historyDepth < previousDepth) {
+    let depth = navigationDepth();
+    while (depth > historyDepth && window.turnBack()) {
+      const next = navigationDepth();
+      if (next >= depth) break;
+      depth = next;
+    }
+  }
+  changingHistory = false;
+  syncWebNavigation();
+});
 if (android)
   setInterval(() => {
     if (!document.hidden) routeGate();
