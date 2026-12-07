@@ -539,7 +539,7 @@ function showCalendarMenu() {
 function showScheduleList(day, group, completedOnly = false) {
   const dialog = app.querySelector("#schedule-sheet");
   const rows = group ? group.items.map(({ row }) => row) : eventsOn(day).filter((row) => !completedOnly || row.done);
-  showSchedulePanel(dialog, "list", `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "완료한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
+  showSchedulePanel(dialog, "list", `<header class="sheet-head"><h2 id="schedule-sheet-title">${group ? "겹친 일정" : completedOnly ? "시작한 일정" : dayLabel(day)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     ${group ? `<p class="sheet-caption">${dayLabel(day)} · ${localTime(group.start)}</p>` : ""}
     <div class="sheet-rows">${rows.length ? rows.map((row) => scheduleRow(row, "open")).join("") : "<p>예정된 일정이 없어요.</p>"}</div>
     ${group ? button(`${icon("plus")} 같은 시간에 추가`, "add-at", "secondary", String(group.start)) : ""}`);
@@ -566,7 +566,7 @@ function openSchedule(id) {
       ${iconButton("close", "close-sheet", "닫기")}
     </header>
     <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}–${dayKey(getEnd(row)) !== dayKey(row.startsAt) ? "다음 날 " : ""}${localTime(getEnd(row))}${row.repeat ? ` · ${esc(repeatLabel(row.repeat, dayNames))}` : ""}</p>
-    <p class="sheet-condition" dir="auto">${row.done ? "사진 미션 완료" : esc(row.instruction)}</p>
+    <p class="sheet-condition" dir="auto">${row.done ? "한 컷으로 시작했어요." : esc(row.instruction)}</p>
     ${row.photoResult ? `<p class="sheet-caption">${esc(photoResultText(row.photoResult))}</p>` : ""}
     <div class="sheet-actions">
       ${row.done ? "" : button(`${icon("edit")} 내용 수정`, "edit-schedule-fields", "secondary", row.id)}
@@ -578,7 +578,7 @@ function showScheduleFields({ row, range }) {
   if (!dialog || row?.done) return;
   if (row?.painted) {
     const members = shapeMembers(row);
-    if (members.some((item) => item.done)) return toast("완료한 미션이 있는 일정이에요.");
+    if (members.some((item) => item.done)) return toast("이미 시작한 사진 미션이 있어요.");
     range = { members, slots: members.map(scheduleSlot) };
   }
   showSchedulePanel(dialog, "fields", `<header class="sheet-head">
@@ -705,7 +705,7 @@ function monthGrid() {
   const rows = eventsOn(selected)
     .map(
       (event) =>
-        `<button type="button" class="agenda-item" data-action="open" data-id="${esc(event.id)}"><span class="tone-icon ${presetClass(event.preset)}">${event.done ? icon("check") : missionIcon(event.preset)}</span><strong>${esc(event.title)}</strong><time>${localTime(event.startsAt)}</time>${event.done ? "<small>완료</small>" : ""}</button>`,
+        `<button type="button" class="agenda-item" data-action="open" data-id="${esc(event.id)}"><span class="tone-icon ${presetClass(event.preset)}">${event.done ? icon("check") : missionIcon(event.preset)}</span><strong>${esc(event.title)}</strong><time>${localTime(event.startsAt)}</time>${event.done ? "<small>시작함</small>" : ""}</button>`,
     )
     .join("");
   return `<div class="month-scroll">${rangeToolbar()}<section class="month-grid" aria-label="월간 달력"><div class="month-weekdays">${["월", "화", "수", "목", "금", "토", "일"].map((name) => `<span>${name}</span>`).join("")}</div><div class="month-cells">${cells}</div></section>
@@ -743,7 +743,7 @@ function dayDeck() {
   const rows = eventsOn(selected);
   const cards = rows.filter((row) => !row.done);
   const done = rows.length - cards.length;
-  const completed = done ? button(`${icon("check")} 완료 ${done}개`, "day-completed", "deck-completed") : "";
+  const completed = done ? button(`${icon("check")} 시작 ${done}개`, "day-completed", "deck-completed") : "";
   return `<section class="day-deck" aria-label="사진 미션 카드">
     <div class="capture-track">${cards.map((row) => `<article class="capture-card ${presetClass(row.preset)}">
       <button type="button" class="capture-card-face" data-action="day-photo" data-id="${esc(row.id)}">
@@ -788,7 +788,7 @@ function renderWebReminder(now) {
   if (slot.dataset.reminder !== (webReminder?.key || "")) {
     slot.dataset.reminder = webReminder?.key || "";
     slot.innerHTML = webReminder ? `<div class="web-reminder"><button type="button" data-action="reminder-photo" data-id="${esc(webReminder.id)}">
-      ${icon("shutter")}<strong dir="auto">${esc(eventFor(webReminder.id).title)}</strong><span>사진 찍기</span></button>${iconButton("close", "dismiss-reminder", "알림 닫기")}</div>` : "";
+      ${icon("shutter")}<strong dir="auto">${esc(eventFor(webReminder.id).title)}</strong><span>찍고 시작</span></button>${iconButton("close", "dismiss-reminder", "알림 닫기")}</div>` : "";
   }
   let next = webReminder?.expires ?? Infinity;
   for (const row of events) if (!row.done && row.dueAt > now) next = Math.min(next, row.dueAt);
@@ -802,7 +802,7 @@ function updateCalendarTiming() {
     const row = eventFor(card.dataset.id);
     if (!row) continue;
     const ready = canTakePhoto(row, now);
-    const label = ready ? "사진 찍기" : `${localTime(row.startsAt)}부터 촬영`;
+    const label = ready ? "사진 찍고 시작" : `${localTime(row.startsAt)}부터 촬영`;
     const current = isCurrentCard(row, now);
     card.classList.toggle("capture-pending", !ready);
     card.parentElement.classList.toggle("is-current", current);
@@ -879,7 +879,7 @@ function renderCalendar(keepScroll = false) {
   const cards = dayMode && !painting;
   app.dataset.screen = "calendar";
   app.classList.toggle("is-painting", Boolean(painting));
-  app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>첫컷</strong><small>시작은 사진 한 장</small></span></div><div class="calendar-tabs" role="group" aria-label="보기 전환">${views}</div></div>
+  app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>첫컷</strong><small>시작이 반이다</small></span></div><div class="calendar-tabs" role="group" aria-label="보기 전환">${views}</div></div>
     <header class="calendar-bar" aria-label="첫컷 캘린더">
     <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
     <div class="calendar-tools">${iconButton("more", "calendar-menu", "캘린더 메뉴")}${cards ? "" : iconButton("plus", "add", "새 일정", "add-schedule")}</div></header>
@@ -1440,7 +1440,7 @@ function editForm(event, override, template, range) {
     selected === today() ? nearest : dayAtMinute(selected, 540);
   if (!range && event?.painted) {
     const members = shapeMembers(event);
-    if (members.some((row) => row.done)) return toast("완료한 미션이 있는 일정이에요.");
+    if (members.some((row) => row.done)) return toast("이미 시작한 사진 미션이 있어요.");
     range = { members, slots: members.map(scheduleSlot) };
   }
   const start = range?.slots[0].startsAt || event?.startsAt || override || defaultStart;
@@ -1779,7 +1779,7 @@ function renderMission() {
       <div class="mission-content">
         <div class="mission-inner">
           <div class="mission-time">${icon("clock")}${localTime(event.startsAt)} – ${localTime(getEnd(event))}</div>
-          <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "사진을 확인했어요. 이제 시작해요." : esc(event.instruction)}</p>
+          <h1>${esc(event.title)}</h1><p class="instruction">${event.done ? "한 컷으로 시작했어요." : esc(event.instruction)}</p>
           ${event.repeat ? `<p class="mission-repeat">${icon("repeat")}${repeatLabel(event.repeat, dayNames)}</p>` : ""}
         </div>
         <div class="mission-art${photoPreview ? " has-photo" : ""}">${
@@ -1808,10 +1808,10 @@ function showPhotoAchievement({ id, title, url, day }) {
   dialog.className = "photo-achievement";
   dialog.setAttribute("aria-labelledby", "achievement-title");
   dialog.innerHTML = `<div class="achievement-ticket">
-    <div class="achievement-print"><img src="${esc(url)}" alt="미션을 통과한 사진"></div>
+    <div class="achievement-print"><img src="${esc(url)}" alt="시작을 남긴 사진"></div>
     <span class="achievement-stamp">${icon("check")}</span>
     <div class="achievement-sparks" aria-hidden="true">${icon("spark")}${icon("spark")}${icon("spark")}</div>
-    <h2 id="achievement-title">시작했어요!</h2><p dir="auto">${esc(title)}</p>
+    <h2 id="achievement-title">첫발을 뗐어요!</h2><p dir="auto">${esc(title)}</p>
     <button type="button" class="button text">${day ? "카드로 돌아가기" : "닫기"}</button>
   </div>`;
   const close = () => dialog.close();
@@ -2487,7 +2487,7 @@ function startPainting(row, cell) {
   if (painting || layoutPending || routeGate()) return false;
   const members = row ? shapeMembers(row) : [];
   if (members.some((item) => item.done)) {
-    toast("완료한 미션이 있는 일정이에요.");
+    toast("이미 시작한 사진 미션이 있어요.");
     return false;
   }
   const range = cellsFor(members);

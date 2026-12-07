@@ -18,6 +18,8 @@
   --muted: #706377;
   --brand: #6243a0;
   --brand-strong: #503381;
+  --start-fill: #e8d9f4;
+  --start-glow: #f7f0fb;
   --soft: #eee6f7;
   --line: #e9e1e8;
   --danger: #9e3b52;
@@ -505,7 +507,7 @@ button.day {
   width: 100%;
   min-height: 0;
   border-radius: 19px;
-  background: #f7f1f7;
+  background: linear-gradient(90deg, var(--start-glow) 50%, #fbf8fa 50%);
   overflow: hidden;
 }
 .card-shutter {
@@ -516,8 +518,8 @@ button.day {
   aspect-ratio: 1;
   border: 1px solid #e1d2eb;
   border-radius: 50%;
-  background: var(--surface);
-  color: var(--brand);
+  background: linear-gradient(90deg, var(--start-fill) 50%, var(--surface) 50%);
+  color: var(--brand-strong);
 }
 .card-shutter svg { width: 30px; height: 30px; }
 .capture-card.is-current {
@@ -525,11 +527,13 @@ button.day {
   background: #fbf7ff;
   box-shadow: 0 7px 20px #6243a01e;
 }
-.capture-card.is-current .capture-viewfinder { background: #eee2f8; }
+.capture-card.is-current .capture-viewfinder {
+  background: linear-gradient(90deg, var(--start-fill) 50%, var(--start-glow) 50%);
+}
 .capture-card.is-current .card-shutter {
-  border-color: var(--brand);
-  background: var(--brand);
-  color: white;
+  border-color: #aa8acb;
+  background: linear-gradient(90deg, #cdb4e8 50%, #fcf8ff 50%);
+  color: var(--brand-strong);
 }
 .capture-pending .card-shutter { opacity: 0.53; }
 .capture-card-face strong {
@@ -1261,9 +1265,8 @@ input[type="checkbox"] {
   overflow: hidden;
   border: 1px solid #e8dcef;
   border-radius: 25px;
-  background:
-    radial-gradient(circle at 60% 35%, #ffffffb0, transparent 70%), #f2e9f8;
-  color: var(--brand);
+  background: linear-gradient(90deg, var(--start-fill) 50%, var(--start-glow) 50%);
+  color: var(--brand-strong);
 }
 .mission-art.has-photo {
   background: #f4eef6;
@@ -1278,9 +1281,9 @@ input[type="checkbox"] {
   stroke-width: 1.22;
 }
 .mission-done .mission-art {
-  background: #e8f3ec;
-  color: #365a48;
-  border-color: #dcebe1;
+  background: var(--start-fill);
+  color: var(--brand-strong);
+  border-color: #dfcdeb;
 }
 .mission-done .mission-emblem svg {
   width: 52px;
@@ -1402,7 +1405,7 @@ input[type="checkbox"] {
   z-index: 1;
   border: 3px solid white;
   border-radius: 100%;
-  background: #5c8b70;
+  background: var(--brand);
   color: white;
   animation: stamp-arrive 320ms cubic-bezier(.17, .67, .35, 1.4) 180ms both;
 }
