@@ -111,7 +111,16 @@ if (!android) {
 const minute = 60_000;
 const quarter = 15 * minute;
 const defaultDuration = 45 * minute;
-const hourHeight = 64;
+const timeScales = [
+  { height: 64, minutes: 60 },
+  { height: 96, minutes: 30 },
+  { height: 144, minutes: 15 },
+];
+const dateSpans = [1, 3, 7, 30];
+const spanLabels = { 1: "1일", 3: "3일", 7: "1주", 30: "1개월" };
+let timeScale = 0;
+let hourHeight = timeScales[0].height;
+let timelineSpan = 7;
 const modes = { day: "오늘 할 일", week: "주간", month: "월간" };
 const getEnd = (event) => event.endsAt || event.startsAt + defaultDuration;
 const addDays = (key, days) => {
@@ -158,6 +167,7 @@ const iconPaths = {
   layers: "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
   spark:
     "M12 3c.8 5.1 3.9 8.2 9 9-5.1.8-8.2 3.9-9 9-.8-5.1-3.9-8.2-9-9 5.1-.8 8.2-3.9 9-9Z",
+  paint: "m14 5 5 5M4 20l4-1 12-12-3-3L5 16l-1 4Z",
   camera: "M3 8h4l2-3h6l2 3h4v11H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   shutter: "M9 4H6a2 2 0 0 0-2 2v3m11-5h3a2 2 0 0 1 2 2v3m0 6v3a2 2 0 0 1-2 2h-3m-6 0H6a2 2 0 0 1-2-2v-3m11-3a3 3 0 1 0-6 0 3 3 0 0 0 6 0",
   lock: "M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3",
@@ -202,6 +212,7 @@ let noticeTimer;
 let refreshHandle;
 let importRows = [];
 let placement;
+let painting;
 let layoutPending = false;
 const calendarPositions = new Map();
 const dayCardPositions = new Map();
@@ -246,7 +257,7 @@ async function mutate(method, payload) {
 }
 function mutateBrowser(method, payload) {
   const previous = browserState();
-  if (method === "save" && payload.placement && payload.placement !== "shape") {
+  if (method === "save" && payload.placement && !["shape", "paint"].includes(payload.placement)) {
     const source = eventFor(payload.id);
     const { placement, startsAt } = payload;
     if (!source) return "일정을 찾을 수 없어요.";
@@ -260,7 +271,7 @@ function mutateBrowser(method, payload) {
     payload = { id: placement === "copy" ? "" : source.id, title, instruction, question, preset, autoMission, startsAt: start, endsAt: end };
   }
   const event = eventFor(method === "save" || method === "complete" ? payload.id : payload);
-  if (method === "save" && payload.placement === "shape") {
+  if (method === "save" && ["shape", "paint"].includes(payload.placement)) {
     const error = reshapeBrowser(payload);
     if (error) return error;
   } else if (method === "save") {
@@ -326,21 +337,29 @@ function mutateBrowser(method, payload) {
   return "";
 }
 
-function reshapeBrowser({ members, slots }) {
+function reshapeBrowser({ members, slots, placement, mission }) {
+  const painted = placement === "paint";
   const originals = new Map();
   for (const item of members) {
     const row = eventFor(item.id);
-    if (originals.has(item.id) || !movable(row) || row.startsAt !== item.startsAt || getEnd(row) !== item.endsAt)
+    if (originals.has(item.id) || !row || (!painted && !movable(row)) ||
+        (row.done && slots.length) || row.startsAt !== item.startsAt || getEnd(row) !== item.endsAt)
       return "일정이 달라졌어요. 다시 선택해 주세요.";
     originals.set(item.id, row);
   }
   const first = originals.values().next().value;
-  if (!first || !slots.length || members.length > 7 || slots.length > 7)
+  const limit = painted ? 7 * 48 : 7;
+  if (members.length > limit || slots.length > limit ||
+      (!first && (!painted || !mission || !slots.length)) || (!painted && !slots.length))
     return "일정을 확인해 주세요.";
-  const { title, preset, instruction, question, autoMission } = first;
-  const shapeId = first.shapeId || (slots.length > 1 ? first.id : undefined);
+  const shapeId = first?.shapeId || (painted || slots.length > 1 ? first?.id || crypto.randomUUID() : undefined);
   if ([...originals.values()].slice(1).some((row) => !shapeId || row.shapeId !== shapeId))
     return "일정을 다시 선택해 주세요.";
+  const source = mission || first;
+  if (mission && (!mission.title?.trim() || mission.title.length > 60 || !mission.instruction?.trim() ||
+      mission.instruction.length > 160 || !mission.question?.trim() || mission.question.length > 240))
+    return "일정과 사진 조건을 확인해 주세요.";
+  const { title, preset, instruction, question, autoMission } = source;
   const next = [];
   const used = new Set();
   let previousStart = 0;
@@ -349,11 +368,12 @@ function reshapeBrowser({ members, slots }) {
         startsAt <= previousStart || endsAt <= startsAt || endsAt - startsAt > 24 * 60 * minute)
       return "일정 시간을 확인해 주세요.";
     previousStart = startsAt;
-    const row = id ? originals.get(id) : { id: crypto.randomUUID(), title, preset, instruction, question, autoMission };
+    const row = id ? originals.get(id) : { id: crypto.randomUUID() };
     if (!row || used.has(row.id)) return "일정을 다시 선택해 주세요.";
     used.add(row.id);
     next.push({
-      ...row, startsAt, endsAt, shapeId,
+      ...row, title, preset, instruction, question, autoMission, startsAt, endsAt, shapeId,
+      ...(painted ? { painted: true } : {}),
       ...(row.startsAt !== startsAt ? { dueAt: startsAt, snoozes: 0, notifiedAt: 0 } : {}),
     });
   }
@@ -361,6 +381,10 @@ function reshapeBrowser({ members, slots }) {
   return "";
 }
 
+function timelineDays() {
+  if (timelineSpan === 7) return visibleWeek(selected);
+  return Array.from({ length: timelineSpan }, (_, index) => addDays(selected, index));
+}
 function visibleWeek(key) {
   const monday = addDays(key, -((weekday(key) + 6) % 7));
   return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
@@ -378,7 +402,10 @@ function heading() {
   const date = atDay(selected);
   if (mode === "day") return monthDay(selected);
   if (mode === "month") return `${date.getFullYear()}.${date.getMonth() + 1}`;
-  const [from, , , , , , to] = visibleWeek(selected);
+  const days = timelineDays();
+  const from = days[0];
+  const to = days.at(-1);
+  if (from === to) return monthDay(from);
   const last = from.slice(0, 7) === to.slice(0, 7) ? atDay(to).getDate() : monthDay(to);
   return `${monthDay(from)}–${last}`;
 }
@@ -416,7 +443,7 @@ function weekShapes(days, groups) {
     const midnight = +atDay(addDays(day, 1));
     for (const group of groups.get(day)) {
       const { row, start, end } = group.items[0];
-      if (!row.shapeId || group.items.length !== 1 || start !== row.startsAt || end !== getEnd(row)) continue;
+      if (!row.shapeId || row.painted || group.items.length !== 1 || start !== row.startsAt || end !== getEnd(row)) continue;
       const signature = JSON.stringify([
         row.shapeId, row.title, row.preset, row.instruction, row.question,
         minuteOfDay(start), end === midnight ? 1440 : minuteOfDay(end), movable(row),
@@ -433,7 +460,7 @@ function weekShapes(days, groups) {
 }
 
 function blockHandles(row, start, end) {
-  if (!movable(row)) return "";
+  if (!movable(row) || row.painted) return "";
   const north = start === row.startsAt;
   const south = end === getEnd(row);
   const sides = mode === "week" && north && south;
@@ -469,7 +496,7 @@ function blockMarkup(day, groups, shapes) {
             mode === "day" && height >= 34
               ? `<span class="block-icon">${row.done ? icon("check") : missionIcon(row.preset)}</span>`
               : "";
-          return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}" data-members="${esc(JSON.stringify(members))}"
+          return `<div class="block ${presetClass(row.preset)}${row.done ? " done" : ""}${row.painted ? " painted-block" : ""}${height < 29 ? " short" : ""}" data-block="${esc(row.id)}" data-members="${esc(JSON.stringify(members))}"${row.painted ? ` data-painted="${esc(row.shapeId)}"` : ""}
           style="--top:${top}px;--height:${height}px;--left:${(100 * index) / group.items.length}%;--width:${(100 * members.length) / group.items.length}%">
         <button type="button" class="block-open" data-action="open" data-id="${esc(row.id)}" aria-label="${esc(row.title)} ${localTime(start)}${members.length > 1 ? ` ${members.length}일` : ""}">
         ${inset}<span class="block-text"><strong>${esc(row.title)}</strong><small>${localTime(start)}${mode === "day" || members.length > 1 ? `–${localTime(end)}` : ""}${row.repeat && mode === "day" ? icon("repeat") : ""}</small></span></button>${blockHandles(row, start, end)}</div>`;
@@ -567,6 +594,7 @@ function showScheduleActions(id) {
     <h2 id="schedule-sheet-title">${esc(row.title)}</h2>${iconButton("close", "close-sheet", "닫기")}</header>
     <p class="sheet-caption">${dayLabel(dayKey(row.startsAt))} · ${localTime(row.startsAt)}</p>
     <div class="quick-actions">
+      ${!row.done && mode === "week" ? button(`${icon("paint")} 범위 편집`, "paint-edit", "secondary", id) : ""}
       ${movable(row) ? button(`${icon("move")} 이동`, "place-move", "secondary", id) : ""}
       ${button(`${icon("copy")} 복사`, "place-copy", "secondary", id)}
       ${row.done ? "" : button(`${icon("edit")} 수정`, "edit", "secondary", id)}
@@ -579,7 +607,7 @@ function confirmScheduleRemoval(id, editorScope) {
   if (!row || !dialog) return;
   const series = Boolean(row.seriesId) && editorScope == null;
   const following = editorScope === "future";
-  showSchedulePanel(dialog, "remove", `<header class="sheet-head"><h2 id="schedule-sheet-title">${following ? "이후 반복 일정까지 삭제할까요?" : "일정을 삭제할까요?"}</h2>${iconButton("close", "sheet-back", "취소")}</header>
+  showSchedulePanel(dialog, "remove", `<header class="sheet-head"><h2 id="schedule-sheet-title">${row.painted ? "칠한 일정 전체를 삭제할까요?" : following ? "이후 반복 일정까지 삭제할까요?" : "일정을 삭제할까요?"}</h2>${iconButton("close", "sheet-back", "취소")}</header>
     <p class="sheet-caption">${esc(row.title)} · ${dayLabel(dayKey(row.startsAt))} ${localTime(row.startsAt)}</p>
     <div class="quick-actions remove-actions">
       ${button(series ? "이 일정만 삭제" : "삭제", following ? "remove-future" : "remove-one", "secondary danger", id)}
@@ -597,7 +625,7 @@ function scheduleRow(event, action) {
     <span class="row-arrow">${icon("next")}</span></button>`;
 }
 function timeGrid() {
-  const days = mode === "day" ? [selected] : visibleWeek(selected);
+  const days = mode === "day" ? [selected] : timelineDays();
   const groups = new Map(days.map((day) => [day, groupsFor(day)]));
   const shapes = mode === "week" ? weekShapes(days, groups) : new Map();
   const heads =
@@ -610,14 +638,16 @@ function timeGrid() {
         day === today()
           ? `<span class="now-line" style="top:${(minuteOfDay(Date.now()) * hourHeight) / 60}px"></span>`
           : "";
-      return `<div class="time-column${day === today() ? " today-column" : ""}" data-column="${day}">${now}${blockMarkup(day, groups.get(day), shapes)}</div>`;
+      return `<div class="time-column${day === today() ? " today-column" : ""}" data-column="${day}">${now}${blockMarkup(day, groups.get(day), shapes)}<div class="paint-layer" aria-hidden="true"></div></div>`;
     })
     .join("");
-  const times = Array.from(
-    { length: 24 },
-    (_, hour) => `<span>${pad(hour)}:00</span>`,
-  ).join("");
-  return `<section class="timeline ${mode}" style="--cols:${days.length};--hour:${hourHeight}px" aria-label="${modes[mode]} 시간표">
+  const tick = timeScales[timeScale].minutes;
+  const times = Array.from({ length: 1440 / tick }, (_, index) => {
+    const value = index * tick;
+    return `<span>${pad(Math.floor(value / 60))}:${pad(value % 60)}</span>`;
+  }).join("");
+  return `<section class="timeline ${mode}" style="--cols:${days.length};--hour:${hourHeight}px;--tick:${hourHeight * tick / 60}px" aria-label="${modes[mode]} 시간표">
+    ${mode === "week" ? rangeToolbar() : ""}
     ${heads}
     <div class="time-scroll"><div class="time-body"><div class="hours">${times}</div>${columns}</div></div><p class="drag-readout" aria-hidden="true" hidden></p>
   </section>`;
@@ -643,7 +673,7 @@ function monthGrid() {
         `<button type="button" class="agenda-item" data-action="open" data-id="${esc(event.id)}"><span class="tone-icon ${presetClass(event.preset)}">${event.done ? icon("check") : missionIcon(event.preset)}</span><strong>${esc(event.title)}</strong><time>${localTime(event.startsAt)}</time>${event.done ? "<small>완료</small>" : ""}</button>`,
     )
     .join("");
-  return `<div class="month-scroll"><section class="month-grid" aria-label="월간 달력"><div class="month-weekdays">${["월", "화", "수", "목", "금", "토", "일"].map((name) => `<span>${name}</span>`).join("")}</div><div class="month-cells">${cells}</div></section>
+  return `<div class="month-scroll">${rangeToolbar()}<section class="month-grid" aria-label="월간 달력"><div class="month-weekdays">${["월", "화", "수", "목", "금", "토", "일"].map((name) => `<span>${name}</span>`).join("")}</div><div class="month-cells">${cells}</div></section>
     <section class="agenda"><h2>${dayLabel(selected)}</h2>${rows || "<p>예정된 일정이 없어요.</p>"}</section></div>`;
 }
 function focusAvailable() {
@@ -796,15 +826,16 @@ function renderCalendar(keepScroll = false) {
   rememberCalendarPosition();
   const views = ["day", "week"]
     .map(
-      (id) => `<button type="button" data-action="calendar-mode" data-id="${id}" aria-pressed="${mode === id}">${modes[id]}</button>`,
+      (id) => `<button type="button" data-action="calendar-mode" data-id="${id}" aria-pressed="${mode === id || (mode === "month" && id === "week")}">${modes[id]}</button>`,
     )
     .join("");
   const title = heading();
   const date = atDay(selected);
   const dayMode = mode === "day";
-  const cards = dayMode && !placement;
+  const cards = dayMode && !placement && !painting;
   app.dataset.screen = "calendar";
   app.classList.toggle("is-placing", Boolean(placement));
+  app.classList.toggle("is-painting", Boolean(painting));
   app.innerHTML = `<div class="calendar-start"><div class="brand-lockup">${brandMark}<span><strong>첫컷</strong><small>시작은 사진 한 장</small></span></div><div class="calendar-tabs" role="group" aria-label="보기 전환">${views}</div></div>
     <header class="calendar-bar" aria-label="첫컷 캘린더">
     <div class="period-nav">${iconButton("previous", "previous", "이전 기간")}<h1${dayMode ? ` aria-label="${date.getFullYear()}년 ${dayLabel(selected)}"` : ""}>${title}${dayMode ? ` <small>${dayNames[date.getDay()]}</small>` : ""}</h1>${iconButton("next", "next", "다음 기간")}</div>
@@ -814,12 +845,20 @@ function renderCalendar(keepScroll = false) {
     ${dayMode ? `<div class="day-strip" role="group" aria-label="이번 주 날짜">${visibleWeek(selected).map(dayButton).join("")}</div>` : ""}
     ${cards ? dayDeck() : mode === "month" ? monthGrid() : timeGrid()}
     ${placement ? `<div class="calendar-action"><div class="placement-bar" role="status"><span>${icon(placement.kind)}<span><strong>${esc(eventFor(placement.id)?.title)}</strong><small>${placement.kind === "copy" ? "복사할 시간 칸을 눌러 주세요" : "옮길 시간 칸을 눌러 주세요"}</small></span></span>${button("취소", "cancel-placement", "secondary")}</div></div>` : ""}
+    ${painting ? paintBar() : ""}
     <dialog class="template-sheet schedule-sheet" id="schedule-sheet" aria-labelledby="schedule-sheet-title"></dialog>`;
   syncWebNavigation();
   if (cards) return setupDayDeck();
+  if (painting) {
+    const originals = new Set(painting.members.map(({ id }) => id));
+    for (const block of app.querySelectorAll("[data-block]")) {
+      if (originals.has(block.dataset.block)) block.classList.add("paint-original");
+    }
+    renderPaint();
+  }
   updateCalendarTiming();
   const scroller = app.querySelector(".time-scroll, .month-scroll");
-  const view = mode === "week" ? visibleWeek(selected)[0] : mode === "month" ? selected.slice(0, 7) : selected;
+  const view = mode === "week" ? `${timelineSpan}-${timelineDays()[0]}` : mode === "month" ? selected.slice(0, 7) : selected;
   scroller.dataset.calendarView = `${mode}-${view}`;
   const savedScroll = calendarPositions.get(scroller.dataset.calendarView);
   if (keepScroll && savedScroll != null) scroller.scrollTop = savedScroll;
@@ -827,7 +866,7 @@ function renderCalendar(keepScroll = false) {
     const ordered = (
       mode === "day"
         ? eventsOn(selected)
-        : visibleWeek(selected).flatMap(eventsOn)
+        : timelineDays().flatMap(eventsOn)
     )
       .map((row) => minuteOfDay(row.startsAt))
       .sort((a, b) => a - b);
@@ -840,7 +879,10 @@ function renderCalendar(keepScroll = false) {
 function openCalendar(day = selected, keepScroll = false) {
   clearTimeout(refreshHandle);
   if (routeGate()) return;
-  if (!restoringPage) pageTrail.length = 0;
+  if (!restoringPage) {
+    pageTrail.length = 0;
+    painting = undefined;
+  }
   selected = day;
   screen = "calendar";
   eventId = "";
@@ -849,6 +891,8 @@ function openCalendar(day = selected, keepScroll = false) {
 }
 function switchCalendarMode(id) {
   if (!Object.hasOwn(modes, id) || mode === id) return;
+  painting = undefined;
+  if (id === "week" && mode === "month") timelineSpan = 7;
   mode = id;
   if (id === "day" && !placement) selected = today();
   try {
@@ -860,12 +904,13 @@ function switchCalendarMode(id) {
   app.querySelector('[data-action="calendar-mode"][aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 function movePeriod(amount) {
+  if (painting) return movePaintPeriod(amount);
   if (mode === "month") {
     const date = atDay(selected);
     date.setDate(1);
     date.setMonth(date.getMonth() + amount);
     selected = dayKey(date);
-  } else selected = addDays(selected, amount * (mode === "week" ? 7 : 1));
+  } else selected = addDays(selected, amount * (mode === "week" ? timelineSpan : 1));
   renderCalendar();
 }
 function showPage(title, body, name, tools = "") {
@@ -875,6 +920,8 @@ function showPage(title, body, name, tools = "") {
   placement = undefined;
   app.classList.remove("is-placing");
   enterPage(name);
+  painting = undefined;
+  app.classList.remove("is-painting");
   app.dataset.screen = name;
   app.innerHTML = `<header class="page-head">${backButton()}<h1>${title}</h1>${tools}</header><div class="page-content">${body}</div>`;
   syncWebNavigation();
@@ -1295,16 +1342,22 @@ function updateRepeatFields(form) {
   }
 }
 
-function editForm(event, override, template) {
+function editForm(event, override, template, range) {
   if (event?.done) return;
   const nearest = Math.ceil((Date.now() + minute) / quarter) * quarter;
   const defaultStart =
     selected === today() ? nearest : dayAtMinute(selected, 540);
-  const start = event?.startsAt || override || defaultStart;
+  if (!range && event?.painted) {
+    const members = shapeMembers(event);
+    if (members.some((row) => row.done)) return toast("완료한 미션이 있는 일정이에요.");
+    range = { members, slots: members.map(scheduleSlot) };
+  }
+  const start = range?.slots[0].startsAt || event?.startsAt || override || defaultStart;
   const end = event ? getEnd(event) : start + defaultDuration;
   showPage(
     event ? "일정 수정" : "새 일정",
     `<form id="event-form" class="card form">
+    ${range ? `<div class="range-summary">${icon("calendar")} <span>${esc(rangeLabel(range.slots))}</span></div>` : ""}
     ${!event && events.length ? button(`${icon("copy")} 기존 일정 불러오기 ${icon("next")}`, "choose-template", "template-entry") : ""}
     <label>일정 이름<input name="title" placeholder="예: 저녁 독서" required maxlength="60" value="${esc(event?.title)}" autocomplete="off"></label>
     <section class="condition-card" aria-label="사진 미션">
@@ -1312,12 +1365,12 @@ function editForm(event, override, template) {
       <textarea id="condition" name="condition" rows="2" maxlength="160" dir="auto" placeholder="일정 이름을 입력하면 추천돼요" required></textarea>
       <small data-recommend-status role="status" hidden></small>
     </section>
-    <label>날짜<input name="date" type="date" required value="${dayKey(start)}"></label>
+    ${range ? "" : `<label>날짜<input name="date" type="date" required value="${dayKey(start)}"></label>
     <div class="fields">${timeField("start", localTime(start))}${timeField("end", localTime(end))}</div>
     <details class="editor-options"${event?.seriesId ? " open" : ""}><summary>${icon("repeat")} 반복 및 기타${icon("next")}</summary>
       <div class="editor-options-body"><label class="check"><input type="checkbox" name="overnight"${dayKey(start) !== dayKey(end) ? " checked" : ""}> 종료가 다음 날</label>
       ${repeatFields(event, start)}</div>
-    </details>
+    </details>`}
     ${event ? button("일정 삭제", "remove", "text danger delete-event") : ""}
     </form><dialog class="template-sheet" id="template-sheet" aria-labelledby="template-title"></dialog>
     <dialog class="template-sheet time-sheet" id="time-sheet" aria-labelledby="time-sheet-title"></dialog>
@@ -1327,10 +1380,13 @@ function editForm(event, override, template) {
   );
   eventId = event?.id || "";
   const form = app.querySelector("#event-form");
+  form.paintedRange = range;
   if (template) applyTemplate(form, template);
   else setMissionSource(form, event);
-  renderEditorTimes(form);
-  updateRepeatFields(form);
+  if (!range) {
+    renderEditorTimes(form);
+    updateRepeatFields(form);
+  }
 }
 
 function formMission(form) {
@@ -1407,6 +1463,11 @@ function updateRecommendation(form) {
 }
 
 function applyTemplate(form, event) {
+  if (form.paintedRange) {
+    form.elements.title.value = event.title;
+    setMissionSource(form, event);
+    return;
+  }
   for (const [field, value] of [
     ["start", localTime(event.startsAt)],
     ["end", localTime(getEnd(event))],
@@ -1460,13 +1521,21 @@ function duplicateEvent(event) {
       : todayAt > now && baseDay !== today()
         ? todayAt
         : dayAtMinute(addDays(today(), 1), minuteOfDay(event.startsAt));
-  editForm(null, start, event);
+  if (!event.painted) return editForm(null, start, event);
+  const group = shapeMembers(event);
+  const cells = shiftPaint(cellsFor(group), dayDifference(baseDay, dayKey(start)), 0);
+  editForm(null, start, event, { members: [], slots: slotsForPaint(cells, []) });
 }
 async function saveForm(form) {
   const submit = app.querySelector(".editor-save");
   if (submit.disabled) return;
   const fields = new FormData(form);
   const title = fields.get("title").trim();
+  if (form.paintedRange) {
+    const mission = formMission(form);
+    if (!title || !mission) return toast("일정 이름과 사진 조건을 확인해 주세요.");
+    return savePaintedRange(form.paintedRange, { ...mission, title }, form);
+  }
   const date = fields.get("date");
   let startsAt = Date.parse(`${date}T${fields.get("start")}`);
   const endDate = fields.has("overnight") && date ? addDays(date, 1) : date;
@@ -1577,6 +1646,8 @@ function openMission(id, fromDay) {
   rememberCalendarPosition();
   const entering = eventId !== id || screen !== "mission";
   enterPage("mission");
+  painting = undefined;
+  app.classList.remove("is-painting");
   if (entering) {
     clearPhoto();
     captureDay = fromDay;
@@ -1813,17 +1884,18 @@ function enterPage(name) {
   if (screen !== name && !restoringPage) {
     const dialog = app.querySelector("#schedule-sheet[open]:not([data-view=menu])");
     const sheet = dialog && { panel: schedulePanel(dialog), previous: dialog.previousPanels };
-    pageTrail.push({ screen, selected, eventId, captureDay, sheet, placement });
+    pageTrail.push({ screen, selected, eventId, captureDay, sheet, placement, painting });
   }
   screen = name;
 }
 
 function navigationDepth() {
   const dialog = document.querySelector("dialog[open]");
-  const previousPages = pageTrail.reduce((depth, { sheet, placement: slots }) =>
-    depth + 1 + (sheet ? 1 + sheet.previous.length : 0) + Number(Boolean(slots)), 0);
+  const previousPages = pageTrail.reduce((depth, page) =>
+    depth + 1 + (page.sheet ? 1 + page.sheet.previous.length : 0) +
+    Number(Boolean(page.placement || page.painting)), 0);
   return previousPages + (dialog ? 1 + (dialog.previousPanels?.length || 0) : 0) +
-    Number(Boolean(placement));
+    Number(Boolean(placement || painting));
 }
 
 function syncWebNavigation() {
@@ -1850,6 +1922,7 @@ function restorePage(parent) {
     else if (parent.screen === "editor") editForm(eventFor(parent.eventId));
     else {
       placement = parent.placement;
+      painting = parent.painting;
       openCalendar(parent.selected, true);
     }
     const dialog = parent.sheet && app.querySelector("#schedule-sheet");
@@ -1874,6 +1947,8 @@ window.turnBack = () => {
     const panel = dialog.previousPanels?.pop();
     if (panel) restoreSchedulePanel(dialog, panel);
     else dialog.close();
+  } else if (painting) {
+    cancelPainting();
   } else if (placement) {
     cancelPlacement();
   } else if (screen !== "calendar") {
@@ -2039,7 +2114,19 @@ async function savePlacement(kind, id, startsAt) {
   if (layoutPending || routeGate()) return;
   if (kind === "move" && startsAt === eventFor(id)?.startsAt) return cancelPlacement();
   layoutPending = true;
-  const error = await mutate("save", { placement: kind, id, startsAt });
+  const source = eventFor(id);
+  let board;
+  if (source?.painted) {
+    const members = shapeMembers(source);
+    if (kind === "move" && members.some((row) => row.done)) {
+      layoutPending = false;
+      return toast("완료한 미션이 있는 일정이에요.");
+    }
+    const cells = shiftPaint(cellsFor(members), dayDifference(dayKey(source.startsAt), dayKey(startsAt)),
+      Math.floor((minuteOfDay(startsAt) - minuteOfDay(source.startsAt)) / 15));
+    board = { members: kind === "copy" ? [] : members, slots: slotsForPaint(cells, kind === "copy" ? [] : members) };
+  }
+  const error = await mutate("save", board ? paintPayload(board, kind === "copy" ? source : undefined) : { placement: kind, id, startsAt });
   layoutPending = false;
   if (error) return toast(error);
   placement = undefined;
@@ -2194,12 +2281,404 @@ function autoScrollDrag(state) {
   state.frame = requestAnimationFrame(() => autoScrollDrag(state));
 }
 
+function rangeToolbar() {
+  const span = mode === "month" ? 30 : timelineSpan;
+  return `<div class="range-toolbar">
+    <button type="button" class="range-control" data-action="cycle-span" aria-label="날짜 범위 바꾸기" ${painting ? "disabled" : ""}>${spanLabels[span]} ${icon("next")}</button>
+    ${mode === "month" ? "" : `<button type="button" class="range-control" data-action="cycle-clock" aria-label="시간 눈금 바꾸기">${timeScales[timeScale].minutes}분</button>
+    <button type="button" class="range-draw" data-action="paint-start" ${painting ? "hidden" : ""}>${icon("paint")} 범위 그리기</button>`}
+  </div>`;
+}
+
+function changeRange(direction, wrap = false) {
+  const index = dateSpans.indexOf(mode === "month" ? 30 : timelineSpan);
+  const next = wrap ? (index + direction + dateSpans.length) % dateSpans.length :
+    clamp(index + direction, 0, dateSpans.length - 1);
+  if (index === next || painting) return;
+  const span = dateSpans[next];
+  mode = span === 30 ? "month" : "week";
+  if (span !== 30) timelineSpan = span;
+  renderCalendar(true);
+}
+
+function changeTimeScale(direction, center, wrap = false) {
+  const next = wrap ? (timeScale + direction + timeScales.length) % timeScales.length :
+    clamp(timeScale + direction, 0, timeScales.length - 1);
+  if (next === timeScale || mode === "month") return;
+  const scroll = app.querySelector(".time-scroll");
+  if (!scroll) return;
+  const local = center == null ? scroll.clientHeight / 2 : center - scroll.getBoundingClientRect().top;
+  const hour = (scroll.scrollTop + local) / hourHeight;
+  timeScale = next;
+  hourHeight = timeScales[next].height;
+  renderCalendar(true);
+  app.querySelector(".time-scroll").scrollTop = hour * hourHeight - local;
+}
+
+const cellId = (day, part) => `${day}:${pad(part)}`;
+const cellDay = (cell) => cell.slice(0, 10);
+const cellPart = (cell) => Number(cell.slice(11));
+const dayDifference = (from, to) =>
+  (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (24 * 60 * minute);
+
+function scheduleSlot(row) {
+  return { id: row.id, startsAt: row.startsAt, endsAt: getEnd(row) };
+}
+
+function shapeMembers(row) {
+  return row.shapeId
+    ? events.filter((event) => event.shapeId === row.shapeId).sort((a, b) => a.startsAt - b.startsAt)
+    : [row];
+}
+
+function cellsFor(rows) {
+  const cells = new Set();
+  for (const row of rows) {
+    const endsAt = getEnd(row);
+    for (let day = dayKey(row.startsAt); +atDay(day) < endsAt; day = addDays(day, 1)) {
+      const dayEnd = +atDay(addDays(day, 1));
+      const start = row.startsAt <= +atDay(day) ? 0 : Math.floor(minuteOfDay(row.startsAt) / 15);
+      const end = endsAt >= dayEnd ? 96 : Math.ceil(minuteOfDay(endsAt) / 15);
+      for (let part = start; part < end; part++) cells.add(cellId(day, part));
+    }
+  }
+  return cells;
+}
+
+function paintedRuns(cells) {
+  const runs = [];
+  for (const cell of [...cells].sort()) {
+    const day = cellDay(cell);
+    const part = cellPart(cell);
+    const last = runs.at(-1);
+    if (last?.day === day && last.end === part) last.end++;
+    else runs.push({ day, start: part, end: part + 1 });
+  }
+  return runs;
+}
+
+function slotsForPaint(cells, members) {
+  const used = new Set();
+  return paintedRuns(cells).map(({ day, start, end }) => {
+    const startsAt = dayAtMinute(day, start * 15);
+    const endsAt = dayAtMinute(day, end * 15);
+    const existing = members.find((row) => !used.has(row.id) && row.startsAt === startsAt) ||
+      members.find((row) => !used.has(row.id) && row.startsAt < endsAt && getEnd(row) > startsAt);
+    if (existing) used.add(existing.id);
+    return { id: existing?.id || "", startsAt, endsAt };
+  });
+}
+
+function rangeLabel(slots) {
+  const first = slots[0];
+  const last = slots.at(-1);
+  if (first === last) {
+    const day = dayKey(first.startsAt);
+    return `${monthDay(day)} · ${localTime(first.startsAt)}–${first.endsAt === +atDay(addDays(day, 1)) ? "24:00" : localTime(first.endsAt)}`;
+  }
+  const days = new Set(slots.map(({ startsAt }) => dayKey(startsAt)));
+  const dayRange = days.size === 1 ? monthDay(dayKey(first.startsAt)) :
+    `${monthDay(dayKey(first.startsAt))}–${monthDay(dayKey(last.startsAt))}`;
+  return `${dayRange} · ${slots.length}개 시간 구간`;
+}
+
+function shiftPaint(cells, days, parts) {
+  const positions = [...cells].map(cellPart);
+  const shift = clamp(parts, -Math.min(...positions), 95 - Math.max(...positions));
+  return new Set([...cells].map((cell) => cellId(addDays(cellDay(cell), days), cellPart(cell) + shift)));
+}
+
+function paintPayload({ members, slots }, mission) {
+  return { placement: "paint", members: members.map(scheduleSlot), slots, mission };
+}
+
+function currentPaintRange() {
+  return { members: painting.members, slots: slotsForPaint(painting.cells, painting.members) };
+}
+
+function paintBar() {
+  const { members, tool } = painting;
+  const tools = [["fill", "채우기"], ["erase", "지우기"], ["move", "이동"]];
+  return `<div class="calendar-action paint-action">
+    <div class="paint-tools" role="group" aria-label="일정 범위 편집">
+      ${tools.map(([id, label]) => `<button type="button" data-action="paint-tool" data-id="${id}" aria-pressed="${tool === id}">${label}</button>`).join("")}
+      ${members.length ? iconButton("trash", "remove", "칠한 일정 삭제", "paint-delete", members[0].id) : ""}
+    </div>
+    <div class="paint-footer"><div class="paint-summary" aria-live="polite"></div>
+      ${button("취소", "paint-cancel", "text")}${button(members.length ? "범위 저장" : "내용 입력", "paint-confirm", "primary")}
+    </div>
+  </div>`;
+}
+
+function renderPaint() {
+  const runs = paintedRuns(painting.cells);
+  for (const column of app.querySelectorAll("[data-column]")) {
+    column.querySelector(".paint-layer").innerHTML = runs
+      .filter(({ day }) => day === column.dataset.column)
+      .map(({ start, end }) => `<i style="--paint-top:${start * hourHeight / 4}px;--paint-height:${(end - start) * hourHeight / 4}px"></i>`).join("");
+  }
+  const summary = app.querySelector(".paint-summary");
+  if (!summary) return;
+  const first = runs[0];
+  const last = runs.at(-1);
+  summary.textContent = !first ? "시간 칸을 드래그하세요" : runs.length === 1
+    ? rangeLabel([{ startsAt: dayAtMinute(first.day, first.start * 15), endsAt: dayAtMinute(first.day, first.end * 15) }])
+    : `${monthDay(first.day)}${first.day === last.day ? "" : `–${monthDay(last.day)}`} · ${runs.length}개 시간 구간`;
+  app.querySelector('[data-action="paint-confirm"]').disabled = !runs.length;
+}
+
+function setPaintTool(tool) {
+  painting.tool = tool;
+  for (const control of app.querySelectorAll('[data-action="paint-tool"]'))
+    control.setAttribute("aria-pressed", String(control.dataset.id === tool));
+}
+
+function startPainting(row, cell) {
+  if (painting || placement || layoutPending || routeGate()) return false;
+  const members = row ? shapeMembers(row) : [];
+  if (members.some((item) => item.done)) {
+    toast("완료한 미션이 있는 일정이에요.");
+    return false;
+  }
+  const range = cellsFor(members);
+  if (cell) range.add(cell);
+  painting = { members, cells: range, tool: "fill" };
+  if (mode !== "week") {
+    mode = "week";
+    timelineSpan = 7;
+  }
+  renderCalendar(true);
+  return true;
+}
+
+function cancelPainting() {
+  painting = undefined;
+  renderCalendar(true);
+}
+
+function movePaintPeriod(amount) {
+  selected = addDays(selected, amount * timelineSpan);
+  renderCalendar(true);
+}
+
+async function savePaintedRange(range, mission, form) {
+  if (layoutPending || routeGate()) return;
+  layoutPending = true;
+  const draft = painting;
+  const submit = form ? app.querySelector(".editor-save") : app.querySelector('[data-action="paint-confirm"]');
+  if (submit) submit.disabled = true;
+  const error = await mutate("save", paintPayload(range, mission));
+  layoutPending = false;
+  if (submit) submit.disabled = false;
+  if (error) return toast(error);
+  refreshEvents();
+  if (form ? form.isConnected : painting === draft && screen === "calendar")
+    openCalendar(dayKey(range.slots[0].startsAt), true);
+  toast(mission ? "일정을 저장했어요." : "일정 범위를 바꿨어요.");
+}
+
+function cellAtPoint(x, y) {
+  const columns = [...app.querySelectorAll("[data-column]")];
+  if (!columns.length || x < columns[0].getBoundingClientRect().left ||
+      x >= columns.at(-1).getBoundingClientRect().right) return "";
+  const column = columns[columnAt(columns, x)];
+  const top = column.getBoundingClientRect().top;
+  const part = clamp(Math.floor((y - top) / (hourHeight / 4)), 0, 95);
+  return cellId(column.dataset.column, part);
+}
+
+function strokeBetween(from, to, tool) {
+  const day = cellDay(from);
+  const part = cellPart(from);
+  const across = dayDifference(day, cellDay(to));
+  const down = cellPart(to) - part;
+  const steps = Math.max(1, Math.abs(across), Math.abs(down));
+  for (let i = 0; i <= steps; i++) {
+    const cell = cellId(addDays(day, Math.round(i * across / steps)), part + Math.round(i * down / steps));
+    if (tool === "erase") painting.cells.delete(cell);
+    else painting.cells.add(cell);
+  }
+}
+
+let gridPointer;
+let pinch;
+let paintedTap;
+function openPaintedSchedule(id) {
+  const row = eventFor(id);
+  if (!row) return;
+  const prior = paintedTap;
+  clearTimeout(prior?.timer);
+  if (prior?.shapeId === row.shapeId) {
+    paintedTap = undefined;
+    if (!startPainting(row)) openSchedule(id);
+    return;
+  }
+  const target = app.querySelector(`[data-block="${CSS.escape(id)}"]`);
+  paintedTap = { shapeId: row.shapeId, timer: setTimeout(() => {
+    paintedTap = undefined;
+    if (target?.isConnected && !painting && !routeGate()) openSchedule(id);
+  }, 260) };
+}
+
+function startStroke(state, cell) {
+  state.kind = "stroke";
+  state.last = cell;
+  state.baseline ||= new Set(painting.cells);
+  if (painting.tool !== "move") strokeBetween(cell, cell, painting.tool);
+  app.setPointerCapture(state.pointer);
+  renderPaint();
+  state.frame = requestAnimationFrame(() => scrollPaintStroke(state));
+}
+
+function updateStroke(state, x, y) {
+  const cell = cellAtPoint(x, y);
+  if (!cell || cell === state.last) return;
+  if (painting.tool === "move") {
+    painting.cells = shiftPaint(state.baseline, dayDifference(cellDay(state.cell), cellDay(cell)),
+      cellPart(cell) - cellPart(state.cell));
+  } else strokeBetween(state.last, cell, painting.tool);
+  state.last = cell;
+  renderPaint();
+}
+
+function scrollPaintStroke(state) {
+  if (gridPointer !== state || !painting) return;
+  const area = app.querySelector(".time-scroll");
+  if (!area) return;
+  const { top, bottom } = area.getBoundingClientRect();
+  const speed = clamp((Math.min(0, state.y - top - 32) + Math.max(0, state.y - bottom + 32)) / 3, -13, 13);
+  if (speed) {
+    const offset = area.scrollTop;
+    area.scrollTop += speed;
+    if (offset !== area.scrollTop) updateStroke(state, state.x, state.y);
+  }
+  state.frame = requestAnimationFrame(() => scrollPaintStroke(state));
+}
+
+function stopGridPointer() {
+  const state = gridPointer;
+  if (!state) return;
+  clearTimeout(state.timer);
+  cancelAnimationFrame(state.frame);
+  gridPointer = undefined;
+}
+
+app.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0 || placement || layoutPending || screen !== "calendar" ||
+      !event.target.closest(".timeline.week, .month-scroll") ||
+      event.target.closest(".range-toolbar") || app.querySelector("dialog[open]")) return;
+  if (!painting && event.target.closest(".block:not(.painted-block), .overlap-block")) return;
+  const cell = cellAtPoint(event.clientX, event.clientY);
+  const block = event.target.closest(".painted-block");
+  const row = block && eventFor(block.dataset.block);
+  const state = { pointer: event.pointerId, x: event.clientX, y: event.clientY, cell,
+    startX: event.clientX, startY: event.clientY, row, kind: "pending" };
+  gridPointer = state;
+  if (!cell) return;
+  if (painting) {
+    if (painting.tool !== "move" || painting.cells.has(cell)) startStroke(state, cell);
+    return;
+  }
+  state.timer = setTimeout(() => {
+    if (gridPointer !== state || pinch || routeGate()) return;
+    if (row) {
+      state.kind = "held";
+      block.querySelector(".block-open").classList.add("held-event");
+    } else if (startPainting(undefined, cell)) startStroke(state, cell);
+  }, holdDelay);
+});
+
+app.addEventListener("pointermove", (event) => {
+  const state = gridPointer;
+  if (!state || state.pointer !== event.pointerId || pinch) return;
+  state.x = event.clientX;
+  state.y = event.clientY;
+  const dx = state.x - state.startX;
+  const dy = state.y - state.startY;
+  if (state.kind === "stroke") return updateStroke(state, state.x, state.y);
+  if (Math.hypot(dx, dy) < motionThreshold) return;
+  clearTimeout(state.timer);
+  if (state.kind === "held" && startPainting(state.row)) {
+    setPaintTool("move");
+    startStroke(state, state.cell);
+    updateStroke(state, state.x, state.y);
+  } else if (state.kind === "pending" && !painting && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    state.kind = "swipe";
+    app.setPointerCapture(state.pointer);
+  } else if (state.kind === "pending") stopGridPointer();
+});
+
+function finishGridPointer(event) {
+  const state = gridPointer;
+  if (!state || state.pointer !== event.pointerId) return;
+  stopGridPointer();
+  if (event.type !== "pointerup" || pinch) return;
+  const dx = state.x - state.startX;
+  if (state.kind === "swipe" || state.kind === "stroke" || state.kind === "held")
+    suppressedPressUntil = performance.now() + 450;
+  if (state.kind === "swipe" && Math.abs(dx) >= 48) movePeriod(dx < 0 ? 1 : -1);
+  if (state.kind === "held") {
+    if (state.row) showScheduleActions(state.row.id);
+    app.querySelector(".held-event")?.classList.remove("held-event");
+  }
+}
+app.addEventListener("pointerup", finishGridPointer);
+app.addEventListener("pointercancel", finishGridPointer);
+app.addEventListener("lostpointercapture", (event) => {
+  if (event.target === app && gridPointer?.pointer === event.pointerId) stopGridPointer();
+});
+
+function pinchAxes(touches) {
+  const [first, second] = touches;
+  return {
+    x: Math.abs(first.clientX - second.clientX),
+    y: Math.abs(first.clientY - second.clientY),
+    center: (first.clientY + second.clientY) / 2,
+  };
+}
+
+app.addEventListener("touchstart", (event) => {
+  if (event.touches.length !== 2 || placement || screen !== "calendar" ||
+      !event.target.closest(".timeline.week, .month-scroll")) return;
+  if (painting && gridPointer?.baseline) {
+    painting.cells = gridPointer.baseline;
+    renderPaint();
+  }
+  stopGridPointer();
+  clearGesture();
+  pinch = { start: pinchAxes(event.touches), current: pinchAxes(event.touches) };
+  if (event.cancelable) event.preventDefault();
+}, { passive: false });
+
+app.addEventListener("touchmove", (event) => {
+  if ((pinch || gridPointer?.kind === "held" || gridPointer?.kind === "stroke") && event.cancelable)
+    event.preventDefault();
+  if (pinch && event.touches.length === 2) pinch.current = pinchAxes(event.touches);
+}, { passive: false });
+
+function finishPinch(event) {
+  if (!pinch || event.touches.length >= 2) return;
+  const { start, current } = pinch;
+  pinch = undefined;
+  if (event.type === "touchcancel") return;
+  suppressedPressUntil = performance.now() + 450;
+  const horizontal = current.x - start.x;
+  const vertical = current.y - start.y;
+  if (Math.max(Math.abs(horizontal), Math.abs(vertical)) < 32) return;
+  if (Math.abs(vertical) > Math.abs(horizontal) * 1.25 && mode !== "month")
+    changeTimeScale(vertical > 0 ? 1 : -1, current.center);
+  else changeRange(horizontal + vertical > 0 ? -1 : 1);
+}
+app.addEventListener("touchend", finishPinch);
+app.addEventListener("touchcancel", finishPinch);
+
 app.addEventListener("pointerdown", (event) => {
   if (event.button === 0 && event.isPrimary) suppressedPressUntil = 0;
-  if (gesture || placement || layoutPending || screen !== "calendar" || event.button !== 0 || !event.isPrimary) return;
+  if (gesture || painting || placement || layoutPending || screen !== "calendar" || event.button !== 0 || !event.isPrimary) return;
   const target = pressTarget(event.target);
   if (!target) return;
   const block = target.closest("[data-block]");
+  if (block?.dataset.painted) return;
   const column = block?.closest("[data-column]");
   const handle = event.target.closest("[data-drag]");
   const members = block ? JSON.parse(block.dataset.members).map((id) => eventFor(id)).filter(Boolean) : [];
@@ -2285,7 +2764,7 @@ app.addEventListener("contextmenu", (event) => {
 
 app.addEventListener("click", async (event) => {
   if (performance.now() < suppressedPressUntil && event.detail && (
-    pressTarget(event.target) || event.target.closest("[data-column]") || event.target.matches("dialog[open]")
+    pressTarget(event.target) || event.target.closest("[data-column], .time-days, .month-grid") || event.target.matches("dialog[open]")
   )) return;
   if (event.target.matches("dialog[open]")) {
     const { left, right, top, bottom } = event.target.getBoundingClientRect();
@@ -2305,7 +2784,11 @@ app.addEventListener("click", async (event) => {
       screen !== "calendar"
     )
       return;
-    if (!routeGate()) editForm(null, slotFromPoint(column, event.clientY));
+    if (painting) return;
+    if (!routeGate() && mode === "week") {
+      const cell = cellAtPoint(event.clientX, event.clientY);
+      if (cell) startPainting(undefined, cell);
+    } else if (!routeGate()) editForm(null, slotFromPoint(column, event.clientY));
     return;
   }
   const { action, id } = target.dataset;
@@ -2314,6 +2797,17 @@ app.addEventListener("click", async (event) => {
     movePeriod(action === "previous" ? -1 : 1);
   if (action === "calendar-menu") showCalendarMenu();
   if (action === "calendar-mode") switchCalendarMode(id);
+  if (action === "cycle-span" && !painting) changeRange(1, true);
+  if (action === "cycle-clock") changeTimeScale(1, undefined, true);
+  if (action === "paint-start") startPainting();
+  if (action === "paint-edit") startPainting(eventFor(id));
+  if (action === "paint-cancel") cancelPainting();
+  if (action === "paint-tool" && painting) setPaintTool(id);
+  if (action === "paint-confirm" && painting?.cells.size) {
+    const range = currentPaintRange();
+    if (range.members.length) await savePaintedRange(range);
+    else editForm(null, null, null, range);
+  }
   if (action === "dismiss-reminder") {
     webReminder = undefined;
     updateCalendarTiming();
@@ -2349,7 +2843,10 @@ app.addEventListener("click", async (event) => {
       calendarInput.click();
     }
   }
-  if (action === "add") editForm();
+  if (action === "add") {
+    if (mode === "week") startPainting();
+    else editForm();
+  }
   if (action === "add-at") editForm(null, Number(id));
   if (action === "overlap") overlapSheet(id, target.dataset.day);
   if (action === "day-list") showScheduleList(selected);
@@ -2390,7 +2887,11 @@ app.addEventListener("click", async (event) => {
     applyTemplate(app.querySelector("#event-form"), template);
     app.querySelector("#template-sheet")?.close();
   }
-  if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
+  if (action === "open") {
+    const item = event.detail ? pressedEventId(target, event.clientX) : id;
+    if (event.detail && target.closest(".painted-block") && screen === "calendar") openPaintedSchedule(item);
+    else openSchedule(item);
+  }
   if (action === "open-mission") openMission(id);
   if (action === "day-photo" && screen === "calendar") {
     if (layoutPending) return;
@@ -2409,7 +2910,10 @@ app.addEventListener("click", async (event) => {
   if (action === "remove-one" || action === "remove-future") {
     if (layoutPending) return;
     layoutPending = true;
-    const error = await mutate(action === "remove-future" ? "removeFuture" : "remove", id);
+    const row = eventFor(id);
+    const error = row?.painted
+      ? await mutate("save", paintPayload({ members: shapeMembers(row), slots: [] }))
+      : await mutate(action === "remove-future" ? "removeFuture" : "remove", id);
     layoutPending = false;
     if (error) return toast(error);
     refreshEvents();

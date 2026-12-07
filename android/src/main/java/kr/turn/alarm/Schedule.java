@@ -126,11 +126,25 @@ final class Schedule {
         }
     }
 
+    private static boolean validMission(JSONObject mission) {
+        String title = mission.optString("title").trim();
+        String instruction = mission.optString("instruction").trim();
+        String question = mission.optString("question").trim();
+        return !title.isEmpty() && title.length() <= 60 && !instruction.isEmpty() && instruction.length() <= 160
+                && !question.isEmpty() && question.length() <= 240;
+    }
+
     private static String reshape(Context context, JSONArray events, JSONObject input) throws JSONException {
         JSONArray members = input.getJSONArray("members");
         JSONArray slots = input.getJSONArray("slots");
-        if (members.length() == 0 || members.length() > 7 || slots.length() == 0 || slots.length() > 7)
+        boolean painted = "paint".equals(input.optString("placement"));
+        JSONObject mission = input.optJSONObject("mission");
+        int limit = painted ? 7 * 48 : 7;
+        if (members.length() > limit || slots.length() > limit
+                || (!painted && (members.length() == 0 || slots.length() == 0))
+                || (members.length() == 0 && (mission == null || slots.length() == 0)))
             return "일정을 확인해 주세요.";
+        if (mission != null && !validMission(mission)) return "일정과 사진 조건을 확인해 주세요.";
         long now = System.currentTimeMillis();
         JSONArray originals = new JSONArray();
         Set<String> originalIds = new HashSet<>();
@@ -138,13 +152,14 @@ final class Schedule {
             JSONObject item = members.getJSONObject(i);
             String id = item.getString("id");
             JSONObject row = eventIn(events, id);
-            if (row == null || row.optBoolean("done") || row.optLong("startsAt") <= now
-                    || row.optLong("startsAt") != item.getLong("startsAt") || endsAt(row) != item.getLong("endsAt")
+            if (row == null || (row.optBoolean("done") && slots.length() > 0)
+                    || (!painted && row.optLong("startsAt") <= now) || row.optLong("startsAt") != item.getLong("startsAt") || endsAt(row) != item.getLong("endsAt")
                     || !originalIds.add(id)) return "일정이 달라졌어요. 다시 선택해 주세요.";
             originals.put(row);
         }
-        JSONObject first = originals.getJSONObject(0);
-        String shapeId = first.optString("shapeId", slots.length() > 1 ? first.optString("id") : "");
+        JSONObject first = originals.optJSONObject(0);
+        String shapeId = first == null ? UUID.randomUUID().toString() :
+                first.optString("shapeId", painted || slots.length() > 1 ? first.optString("id") : "");
         for (int i = 1; i < originals.length(); i++)
             if (shapeId.isEmpty() || !shapeId.equals(originals.getJSONObject(i).optString("shapeId")))
                 return "일정을 다시 선택해 주세요.";
@@ -168,7 +183,7 @@ final class Schedule {
             if (id.isEmpty()) {
                 id = UUID.randomUUID().toString();
                 row = new JSONObject().put("id", id);
-                copyMission(first, row);
+                copyMission(mission == null ? first : mission, row);
             } else {
                 row = eventIn(originals, id);
                 if (row == null || !usedIds.add(id)) return "일정을 다시 선택해 주세요.";
@@ -179,6 +194,8 @@ final class Schedule {
             }
             row.put("startsAt", start).put("endsAt", end);
             if (!shapeId.isEmpty()) row.put("shapeId", shapeId);
+            if (painted) row.put("painted", true);
+            if (mission != null) copyMission(mission, row);
             updated.put(row);
         }
         if (!write(context, updated)) return "일정을 저장하지 못했어요.";
@@ -195,7 +212,7 @@ final class Schedule {
                 JSONArray events = read(context);
                 String placement = input.optString("placement");
                 if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
-                if ("shape".equals(placement)) return reshape(context, events, input);
+                if ("shape".equals(placement) || "paint".equals(placement)) return reshape(context, events, input);
                 if (!placement.isEmpty()) {
                     JSONObject source = eventIn(events, input.optString("id"));
                     if (source == null) return "일정을 찾을 수 없어요.";
@@ -217,8 +234,7 @@ final class Schedule {
                 String instruction = input.optString("instruction").trim();
                 String question = input.optString("question").trim();
                 String preset = input.optString("preset", "custom");
-                if (title.isEmpty() || title.length() > 60 || instruction.isEmpty() || instruction.length() > 160
-                        || question.isEmpty() || question.length() > 240) return "일정과 사진 조건을 확인해 주세요.";
+                if (!validMission(input)) return "일정과 사진 조건을 확인해 주세요.";
                 JSONObject current = id.isEmpty() ? null : eventIn(events, id);
                 if (!id.isEmpty() && current == null) return "일정을 찾을 수 없어요.";
                 if (current != null && current.optBoolean("done")) return "완료한 일정은 수정할 수 없어요.";
