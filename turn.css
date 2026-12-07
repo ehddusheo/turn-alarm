@@ -471,7 +471,6 @@ button.day {
   border-radius: 28px;
   background: var(--surface);
   box-shadow: 0 8px 25px #49315013;
-  transition: transform 150ms ease-out;
 }
 .capture-card-face {
   display: grid;
@@ -504,10 +503,6 @@ button.day {
   color: var(--brand-strong);
   font-size: 0.68rem;
   line-height: 1;
-}
-.capture-delay {
-  color: var(--brand-strong);
-  font-size: 0.68rem;
 }
 .capture-viewfinder {
   display: grid;
@@ -552,33 +547,6 @@ button.day {
   line-height: 1.12;
   letter-spacing: -0.047em;
   font-weight: 810;
-}
-.capture-snooze {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 40px;
-  margin: 0 9px 3px;
-  border-radius: 12px;
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-weight: 690;
-}
-.capture-snooze:hover { background: #f8f2fa; }
-.capture-snooze svg { width: 13px; height: 13px; }
-.capture-card.is-lifting {
-  transform: translateY(var(--card-lift, 0px));
-  transition: none;
-}
-.capture-card.is-tossing {
-  pointer-events: none;
-  animation: snooze-card 360ms cubic-bezier(.35, .12, .65, 1) both;
-}
-@keyframes snooze-card {
-  from { transform: translateY(var(--card-lift, 0px)); }
-  to { opacity: 0; transform: translateY(-115%) rotate(-7deg) scale(.92); }
 }
 .add-mission-card {
   border-color: #e5d8ee;
@@ -708,7 +676,6 @@ button.day {
 @media (max-height: 600px) {
   .day-deck { padding-bottom: 8px; }
   .capture-card-face { gap: 5px; padding-block: 10px; }
-  .capture-snooze { min-height: 34px; }
   .overview-line:nth-child(n+2) { display: none; }
 }
 @media (max-height: 500px) {
@@ -1412,11 +1379,6 @@ input[type="checkbox"] {
   min-height: 52px;
   font-size: 1.02rem;
 }
-.mission-actions .secondary {
-  min-height: 44px;
-  background: transparent;
-  color: #634e71;
-}
 .photo-preview {
   display: block;
   width: 100%;
@@ -1656,11 +1618,9 @@ input[type="checkbox"] {
   }
   .achievement-ticket,
   .achievement-stamp,
-  .achievement-sparks svg,
-  .capture-card.is-tossing {
+  .achievement-sparks svg {
     animation: none;
   }
-  .capture-card { transition: none; }
   .achievement-sparks { display: none; }
 }
 

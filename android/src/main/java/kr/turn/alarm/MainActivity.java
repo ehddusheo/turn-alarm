@@ -318,9 +318,6 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String save(String event) { return Schedule.edit(MainActivity.this, event); }
         @JavascriptInterface public String remove(String id) { return Schedule.remove(MainActivity.this, id, false); }
         @JavascriptInterface public String removeFuture(String id) { return Schedule.remove(MainActivity.this, id, true); }
-        @JavascriptInterface public String snooze(String id) { return Schedule.snooze(MainActivity.this, id); }
-        @JavascriptInterface public String snoozeUsage() { return Schedule.snoozeUsage(MainActivity.this); }
-        @JavascriptInterface public String setSnoozeLimit(int limit) { return Schedule.setSnoozeLimit(MainActivity.this, limit); }
         @JavascriptInterface public String openAiServer() { return OpenAiPhoto.server(MainActivity.this); }
         @JavascriptInterface public String openAiUsage() { return PhotoUsage.snapshot(MainActivity.this); }
 

@@ -16,7 +16,7 @@ import org.json.JSONObject;
 
 public final class AlarmReceiver extends BroadcastReceiver {
     static final String ALERTS = "turn_scheduled_v1";
-    static final String FOLLOW_UP = "turn_snooze_v1";
+    private static final String LEGACY_FOLLOW_UP = "turn_snooze_v1";
 
     static void createChannels(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -25,8 +25,12 @@ public final class AlarmReceiver extends BroadcastReceiver {
         alerts.setDescription("일정의 첫 예약 시각에 한 번 알립니다.");
         alerts.enableVibration(false);
         manager.createNotificationChannel(alerts);
-        NotificationChannel followUp = new NotificationChannel(FOLLOW_UP, "첫컷 미룬 일정", NotificationManager.IMPORTANCE_LOW);
-        followUp.setDescription("미룬 일정은 소리 없이 알립니다.");
+        if (manager.getNotificationChannel(LEGACY_FOLLOW_UP) != null) createQuietChannel(manager);
+    }
+
+    private static void createQuietChannel(NotificationManager manager) {
+        NotificationChannel followUp = new NotificationChannel(LEGACY_FOLLOW_UP, "첫컷 조용한 알림", NotificationManager.IMPORTANCE_LOW);
+        followUp.setDescription("이전에 예약된 조용한 알림입니다.");
         followUp.setSound(null, null);
         followUp.enableVibration(false);
         manager.createNotificationChannel(followUp);
@@ -51,7 +55,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
         String id = event.optString("id");
-        String channel = event.optInt("snoozes") > 0 ? FOLLOW_UP : ALERTS;
+        String channel = ALERTS;
+        if (event.optInt("snoozes") > 0) {
+            createQuietChannel(manager);
+            channel = LEGACY_FOLLOW_UP;
+        }
         PendingIntent capture = Schedule.captureIntent(context, id);
         Notification notification = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_turn_notification)

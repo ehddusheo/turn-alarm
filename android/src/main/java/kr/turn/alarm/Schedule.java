@@ -13,8 +13,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -23,12 +21,10 @@ import java.util.Set;
 import java.util.UUID;
 
 final class Schedule {
-    private static final int DEFAULT_DAILY_SNOOZES = 2;
     private static final int MAX_SERIES_OCCURRENCES = 730;
     // Keep a rolling set of pending platform alarms as long series come due.
     private static final int MAX_ARMED_ALARMS = 128;
-    static final long TEN_MINUTES = 600_000L;
-    static final long LATE_WINDOW = TEN_MINUTES;
+    private static final long LATE_WINDOW = 600_000L;
     static final String FIRE = "kr.turn.alarm.FIRE";
     static final String OPEN = "kr.turn.alarm.OPEN";
     static final String CAPTURE = "kr.turn.alarm.CAPTURE";
@@ -48,7 +44,11 @@ final class Schedule {
     }
 
     static String snapshot(Context context) {
-        synchronized (LOCK) { return read(context).toString(); }
+        return eventSnapshot(context).toString();
+    }
+
+    static JSONArray eventSnapshot(Context context) {
+        synchronized (LOCK) { return read(context); }
     }
 
     private static JSONObject eventIn(JSONArray events, String id) {
@@ -110,7 +110,7 @@ final class Schedule {
         return start > 0 && end > start && end - start <= 86_400_000L;
     }
 
-    private static long endsAt(JSONObject row) {
+    static long endsAt(JSONObject row) {
         return row.optLong("endsAt", row.optLong("startsAt") + 2_700_000L);
     }
 
@@ -272,34 +272,6 @@ final class Schedule {
         }
     }
 
-    private static String snoozeDay(long time) {
-        return Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toString();
-    }
-
-    private static JSONObject snoozeDays(SharedPreferences prefs) {
-        try { return new JSONObject(prefs.getString("snooze_days", "{}")); }
-        catch (JSONException error) { return new JSONObject(); }
-    }
-
-    static String snoozeUsage(Context context) {
-        synchronized (LOCK) {
-            SharedPreferences prefs = preferences(context);
-            try {
-                return new JSONObject().put("limit", prefs.getInt("daily_snooze_limit", DEFAULT_DAILY_SNOOZES))
-                        .put("used", snoozeDays(prefs).optInt(snoozeDay(System.currentTimeMillis()))).toString();
-            } catch (JSONException error) { throw new IllegalStateException(error); }
-        }
-    }
-
-    static String setSnoozeLimit(Context context, int limit) {
-        synchronized (LOCK) {
-            if (limit < 0) return "0 이상의 횟수를 입력해 주세요.";
-            if (FocusService.enabled() && activeId(context) != null) return "사진 미션을 먼저 확인해 주세요.";
-            return preferences(context).edit().putInt("daily_snooze_limit", limit).commit()
-                    ? "" : "미루기 한도를 저장하지 못했어요.";
-        }
-    }
-
     static JSONObject photoCondition(Context context, String id) {
         synchronized (LOCK) {
             JSONObject event = eventIn(read(context), id);
@@ -307,33 +279,6 @@ final class Schedule {
                     || event.optLong("startsAt", event.optLong("dueAt")) > System.currentTimeMillis())
                 return null;
             return event;
-        }
-    }
-
-    static String snooze(Context context, String id) {
-        synchronized (LOCK) {
-            try {
-                JSONArray events = read(context);
-                JSONObject event = eventIn(events, id);
-                if (event == null || event.optBoolean("done")) return "진행 중인 일정을 찾을 수 없어요.";
-                long now = System.currentTimeMillis();
-                if (event.optLong("dueAt") > now) return "예약 시간이 되면 미룰 수 있어요.";
-                SharedPreferences prefs = preferences(context);
-                JSONObject days = snoozeDays(prefs);
-                String day = snoozeDay(now);
-                int used = days.optInt(day);
-                if (used >= prefs.getInt("daily_snooze_limit", DEFAULT_DAILY_SNOOZES))
-                    return "오늘 미루기 한도를 모두 사용했어요.";
-                event.put("snoozes", event.optInt("snoozes") + 1)
-                        .put("dueAt", now + TEN_MINUTES).put("notifiedAt", 0);
-                event.remove("backdated");
-                days.put(day, used + 1);
-                if (!prefs.edit().putString("events", events.toString()).putString("snooze_days", days.toString()).commit())
-                    return "미루기를 저장하지 못했어요.";
-                cancelNotification(context, id);
-                rearmLocked(context, events);
-                return "";
-            } catch (JSONException error) { return "미루기를 저장하지 못했어요."; }
         }
     }
 
@@ -420,6 +365,7 @@ final class Schedule {
     }
 
     private static void rearmLocked(Context context, JSONArray events, boolean force) {
+        PhotoWidget.scheduleChanged(context);
         if (!exactAllowed(context)) return;
         long now = System.currentTimeMillis();
         SharedPreferences prefs = preferences(context);

@@ -12,9 +12,8 @@ const notice = document.querySelector("#notice");
 const photoInput = document.querySelector("#photo-input");
 const android = globalThis.TurnAndroid;
 const key = "turn-calendar-v2";
-const tenMinutes = 600_000;
 const download =
-  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.15.0/firstcut-photo-test.apk";
+  "https://github.com/ehddusheo/turn-alarm/releases/download/v1.16.0/firstcut-photo-test.apk";
 const brandMark = '<img src="hankan.svg?v=1.12.0" alt="" width="32" height="32">';
 const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
 const presets = {
@@ -63,22 +62,15 @@ const localTime = (value) => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const defaultSnoozeLimit = 2;
 let browserEvents = [];
-let browserSnoozeLimit = defaultSnoozeLimit;
-let browserSnoozeDays = {};
 
 function loadBrowserState(saved) {
   const state = JSON.parse(saved);
   browserEvents = Array.isArray(state) ? state : state?.events || [];
-  browserSnoozeDays = state?.snoozeDays || {};
-  browserSnoozeLimit = state?.snoozeLimit ?? defaultSnoozeLimit;
 }
 function browserState() {
   return JSON.stringify({
     events: browserEvents,
-    snoozeDays: browserSnoozeDays,
-    snoozeLimit: browserSnoozeLimit,
   });
 }
 if (!android) {
@@ -146,7 +138,6 @@ const dayAtMinute = (key, minutes) => {
 const iconPaths = {
   previous: "M14 6l-6 6 6 6",
   next: "M10 6l6 6-6 6",
-  up: "M12 19V5m-5 5 5-5 5 5",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   close: "M6 6l12 12M18 6L6 18",
@@ -320,11 +311,6 @@ function mutateBrowser(method, payload) {
   } else if (method === "complete" && event && !event.done) {
     event.done = true;
     event.photoResult = payload.photoResult;
-  } else if (method === "snooze" && event && canSnooze(event)) {
-    const day = today();
-    browserSnoozeDays[day] = (browserSnoozeDays[day] || 0) + 1;
-    event.snoozes = (event.snoozes || 0) + 1;
-    event.dueAt = Date.now() + tenMinutes;
   } else return "일정 상태를 확인해 주세요.";
   try {
     localStorage.setItem(key, browserState());
@@ -678,27 +664,21 @@ function dayOverview(rows) {
       ${iconButton("more", "schedule-actions", `${row.title} 수정 및 이동`, "overview-control", row.id)}</div>`).join("")}</div>
     </section>`;
 }
-function isDeferred(row, now = Date.now()) {
-  return row.snoozes > 0 && row.dueAt > now;
-}
 function isCurrentCard(row, now) {
-  return canTakePhoto(row, now) && now < getEnd(row) && !isDeferred(row, now);
+  return canTakePhoto(row, now) && now < getEnd(row);
 }
 function dayDeck() {
   const rows = eventsOn(selected);
-  const now = Date.now();
   const cards = rows.filter((row) => !row.done);
-  cards.sort((a, b) => Number(isDeferred(a, now)) - Number(isDeferred(b, now)));
   const done = rows.length - cards.length;
   const completed = done ? button(`${icon("check")} 완료 ${done}개`, "day-completed", "deck-completed") : "";
   return `<section class="day-deck" aria-label="사진 미션 카드">
     <div class="capture-track">${cards.map((row) => `<article class="capture-card ${presetClass(row.preset)}">
       <button type="button" class="capture-card-face" data-action="day-photo" data-id="${esc(row.id)}">
-        <span class="capture-time"><time datetime="${new Date(row.startsAt).toISOString()}">${localTime(row.startsAt)}</time><span class="capture-current" hidden>지금</span><span class="capture-delay" hidden></span></span>
+        <span class="capture-time"><time datetime="${new Date(row.startsAt).toISOString()}">${localTime(row.startsAt)}</time><span class="capture-current" hidden>지금</span></span>
         <strong dir="auto">${esc(row.title)}</strong>
         <span class="capture-viewfinder"><span class="card-shutter">${icon("shutter")}</span></span>
       </button>
-      <button type="button" class="capture-snooze" data-action="day-snooze" data-id="${esc(row.id)}" aria-label="${esc(row.title)}, 10분 미루기" hidden>${icon("up")} 10분 미루기</button>
     </article>`).join("")}
     <article class="capture-card add-mission-card"><button type="button" class="capture-card-face" data-action="add" aria-label="미션 추가">
       <span class="add-card-icon">${icon("plus")}</span><strong>새 미션</strong></button></article></div>
@@ -736,7 +716,6 @@ function renderWebReminder(now) {
 function updateCalendarTiming() {
   clearTimeout(refreshHandle);
   const now = Date.now();
-  const usage = snoozeUsage();
   let next = renderWebReminder(now);
   for (const card of app.querySelectorAll('[data-action="day-photo"]')) {
     const row = eventFor(card.dataset.id);
@@ -748,12 +727,6 @@ function updateCalendarTiming() {
     card.parentElement.classList.toggle("is-current", current);
     card.querySelector(".capture-current").hidden = !current;
     card.setAttribute("aria-label", `${row.title}, ${current ? "지금 진행 중, " : ""}${label}`);
-    card.parentElement.querySelector(".capture-snooze").hidden = !canSnooze(row, usage);
-    const delay = card.querySelector(".capture-delay");
-    const deferred = isDeferred(row, now);
-    delay.hidden = !deferred;
-    delay.textContent = deferred ? `${localTime(row.dueAt)}까지 미룸` : "";
-    if (deferred) next = Math.min(next, row.dueAt);
     if (row.startsAt > now) next = Math.min(next, row.startsAt);
     if (current) next = Math.min(next, getEnd(row));
   }
@@ -766,54 +739,12 @@ function moveDeckTo(track, card) {
     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
   });
 }
-function wireDaySwipe(track) {
-  let swipe;
-  let suppressUntil = 0;
-  track.addEventListener("pointerdown", (event) => {
-    const face = event.target.closest('[data-action="day-photo"]');
-    if (layoutPending || event.button !== 0 || !event.isPrimary || !face) return;
-    const row = eventFor(face.dataset.id);
-    if (!row || !canSnooze(row)) return;
-    swipe = { pointer: event.pointerId, x: event.clientX, y: event.clientY, card: face.parentElement, id: row.id, lifting: false };
-  });
-  track.addEventListener("pointermove", (event) => {
-    if (swipe?.pointer !== event.pointerId) return;
-    const x = Math.abs(event.clientX - swipe.x);
-    const y = swipe.y - event.clientY;
-    if (!swipe.lifting) {
-      if (x > 12 && x >= Math.abs(y)) { swipe = undefined; return; }
-      if (y < 14 || y < x * 1.25) return;
-      swipe.lifting = true;
-      track.setPointerCapture(event.pointerId);
-      swipe.card.classList.add("is-lifting");
-    }
-    swipe.card.style.setProperty("--card-lift", `${-Math.max(0, Math.min(y, 118))}px`);
-  });
-  const release = (event) => {
-    if (swipe?.pointer !== event.pointerId) return;
-    const lifted = swipe;
-    swipe = undefined;
-    if (!lifted.lifting) return;
-    suppressUntil = performance.now() + 450;
-    if (event.type === "pointerup" && lifted.y - event.clientY >= 70) snoozeDayCard(lifted.id, lifted.card);
-    else resetDayLift(lifted.card);
-  };
-  track.addEventListener("pointerup", release);
-  track.addEventListener("pointercancel", release);
-  track.addEventListener("click", (event) => {
-    if (event.detail && performance.now() < suppressUntil) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }, true);
-}
 function setupDayDeck() {
   updateCalendarTiming();
   const track = app.querySelector(".capture-track");
   if (!track) return;
   const cards = [...track.children];
   const ids = cards.map((card) => card.querySelector(".capture-card-face").dataset.id || "");
-  wireDaySwipe(track);
   const day = selected;
   const pager = app.querySelector(".deck-pagination");
   if (!pager) {
@@ -938,21 +869,11 @@ function showPage(title, body, name, tools = "") {
   app.dataset.screen = name;
   app.innerHTML = `<header class="page-head">${backButton}<h1>${title}</h1>${tools}</header><div class="page-content">${body}</div>`;
 }
-function snoozeUsage() {
-  if (android?.snoozeUsage) return JSON.parse(android.snoozeUsage());
-  return { limit: browserSnoozeLimit, used: browserSnoozeDays[today()] || 0 };
-}
 function settingsPage() {
-  const { used, limit } = snoozeUsage();
   const active = betaConnected();
   const cloud = `<section class="card settings"><h2>사진 판독</h2><p>${active ? "첫컷 AI 이용 중" : "기기 내 사진 판독 사용 중"}</p>
     <div class="settings-actions">${button(active ? "AI 이용 설정" : "초대 코드 입력", "openai", "secondary")}
     ${android?.openAiUsage ? button("모델별 비용", "cost", "secondary") : ""}</div></section>`;
-  const quantity = `<form id="snooze-form" class="card settings form">
-    <h2>미루기</h2><p>오늘 ${used}회 사용 · 모든 일정에 적용</p>
-    <label>하루 한도<input name="limit" type="number" inputmode="numeric" min="0" step="1" value="${limit}" required></label>
-    <button class="button secondary" type="submit">한도 저장</button>
-    </form>`;
   const content = android
     ? `<section class="card settings">${
         focusAvailable()
@@ -965,42 +886,10 @@ function settingsPage() {
     : `<section class="card settings"><a class="install" href="${download}">${icon("import")}갤럭시 테스트 앱 받기</a></section>`;
   showPage(
     "설정",
-    `${cloud}${quantity}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
+    `${cloud}${content}<section class="card settings"><h2>캘린더 가져오기</h2><p>.ics 파일의 일정에 사진 미션을 붙일 수 있어요.</p>${button("파일 선택", "import", "secondary")}</section>`,
     "settings",
   );
 }
-async function saveSnoozeLimit(form) {
-  const limit = form.elements.limit.valueAsNumber;
-  if (!Number.isInteger(limit) || limit < 0 || limit > 2_147_483_647)
-    return toast("0 이상의 횟수를 입력해 주세요.");
-  if (android) {
-    const error = android.setSnoozeLimit(limit);
-    if (error) return toast(error);
-  } else {
-    const write = () => {
-      loadBrowserState(localStorage.getItem(key));
-      const previous = browserSnoozeLimit;
-      browserSnoozeLimit = limit;
-      try {
-        localStorage.setItem(key, browserState());
-      } catch {
-        browserSnoozeLimit = previous;
-        throw new Error("미루기 한도를 저장하지 못했어요.");
-      }
-    };
-    try {
-      if (navigator.locks)
-        await navigator.locks.request("hankan-calendar", write);
-      else write();
-    } catch (error) {
-      return toast(error.message);
-    }
-  }
-  refreshEvents();
-  if (screen === "settings") settingsPage();
-  toast("하루 미루기 한도를 저장했어요.");
-}
-
 const photoFeedback = {
   one_page: "책의 양쪽 페이지와 가운데 접힌 부분이 보이게 찍어 주세요.",
   closed_book: "책을 펼친 뒤 속 페이지가 보이게 찍어 주세요.",
@@ -1651,9 +1540,6 @@ async function saveForm(form) {
 function canTakePhoto(event, now = Date.now()) {
   return event && !event.done && event.startsAt <= now;
 }
-function canSnooze(event, usage = snoozeUsage()) {
-  return !event.done && usage.used < usage.limit && Date.now() >= event.dueAt;
-}
 function clearPhoto() {
   photoJob = undefined;
   busy = "";
@@ -1691,11 +1577,8 @@ function renderMission() {
   const event = eventFor();
   if (!event) return openCalendar();
   const locked = activeGate() === event.id;
-  const usage = snoozeUsage();
-  const left = Math.max(0, usage.limit - usage.used);
   const now = Date.now();
   const pending = event.startsAt > now;
-  const reminderPending = !pending && event.dueAt > now;
   const status =
     busy ||
     outcome ||
@@ -1703,11 +1586,9 @@ function renderMission() {
       ? photoResultText(event.photoResult)
       : pending
         ? `${localTime(event.startsAt)}부터 촬영할 수 있어요.`
-        : reminderPending
-          ? `${localTime(event.dueAt)}까지 미뤘어요. 지금 찍어도 돼요.`
-          : !android
-            ? betaConnected() ? "첫컷 AI로 판독" : "기기 내 판독"
-            : "");
+        : !android
+          ? betaConnected() ? "첫컷 AI로 판독" : "기기 내 판독"
+          : "");
   const tools =
     !locked && !busy
       ? `<div class="mission-tools">${iconButton("copy", "duplicate", "일정 복사")}${event.done ? "" : iconButton("edit", "edit", "일정 수정")}</div>`
@@ -1715,8 +1596,7 @@ function renderMission() {
   const controls = event.done
     ? ""
     : `<div class="mission-actions">
-    <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("shutter")}${outcome ? "다시 찍기" : "한 컷 찍고 시작"}</button>
-    <button type="button" class="button secondary" data-action="snooze"${!busy && canSnooze(event, usage) ? "" : " disabled"}>${left ? `10분 미루기 · 오늘 ${left}회 남음` : "오늘 미루기 한도 소진"}</button></div>`;
+    <button type="button" class="button primary" data-action="photo"${busy || !canTakePhoto(event, now) ? " disabled" : ""}>${icon("shutter")}${outcome ? "다시 찍기" : "한 컷 찍고 시작"}</button></div>`;
   app.dataset.screen = "mission";
   app.innerHTML = `<header class="page-head mission-head">${locked ? "<span></span>" : backButton}<div class="brand-lockup mission-brand">${brandMark}<strong>첫컷</strong></div>${tools}</header>
     <section class="mission ${presetClass(event.preset)} ${locked ? "active" : ""}${event.done ? " mission-done" : ""}" aria-label="사진 미션">
@@ -1736,7 +1616,7 @@ function renderMission() {
   const tomorrow = +atDay(addDays(today(), 1));
   const next = Math.min(
     tomorrow,
-    locked ? getEnd(event) : pending ? event.startsAt : reminderPending ? event.dueAt : tomorrow,
+    locked ? getEnd(event) : pending ? event.startsAt : tomorrow,
   );
   if (!event.done && next > now && next - now < 2_147_000_000) {
     refreshHandle = setTimeout(
@@ -1745,60 +1625,6 @@ function renderMission() {
       },
       next - now + 80,
     );
-  }
-}
-async function snooze() {
-  const event = eventFor();
-  if (busy) return;
-  if (!event || !canSnooze(event)) {
-    if (event) renderMission();
-    return;
-  }
-  const error = await mutate("snooze", event.id);
-  refreshEvents();
-  if (error) {
-    if (screen === "mission" && eventId === event.id) renderMission();
-    return toast(error);
-  }
-  if (screen === "mission" && eventId === event.id) {
-    clearPhoto();
-    if (!routeGate()) renderMission();
-  }
-}
-function resetDayLift(card) {
-  card?.classList.remove("is-lifting");
-  card?.style.removeProperty("--card-lift");
-}
-async function snoozeDayCard(id, card) {
-  const row = eventFor(id);
-  if (!row || !canSnooze(row) || layoutPending || routeGate()) return resetDayLift(card);
-  const day = selected;
-  const faces = [...app.querySelectorAll('[data-action="day-photo"]')];
-  const index = faces.findIndex((face) => face.dataset.id === id);
-  const next = faces.slice(index + 1).concat(faces.slice(0, index)).find((face) => {
-    const candidate = eventFor(face.dataset.id);
-    return candidate && !isDeferred(candidate);
-  });
-  layoutPending = true;
-  try {
-    const error = await mutate("snooze", id);
-    refreshEvents();
-    if (error) {
-      if (card?.isConnected) updateCalendarTiming();
-      return toast(error);
-    }
-    if (card?.isConnected) {
-      card.classList.add("is-tossing");
-      await Promise.allSettled(card.getAnimations().map((animation) => animation.finished));
-    }
-    if (screen !== "calendar" || mode !== "day" || selected !== day || placement) return;
-    dayCardPositions.set(day, { id: next?.dataset.id || "", index: 0 });
-    renderCalendar(true);
-    const updated = eventFor(id);
-    if (updated) toast(`${localTime(updated.dueAt)}까지 미뤘어요.`);
-  } finally {
-    layoutPending = false;
-    resetDayLift(card);
   }
 }
 function showPhotoAchievement({ id, title, url, day }) {
@@ -2391,7 +2217,7 @@ app.addEventListener("click", async (event) => {
     return;
   }
   const { action, id } = target.dataset;
-  if (routeGate() && action !== "photo" && action !== "snooze") return;
+  if (routeGate() && action !== "photo") return;
   if (action === "previous" || action === "next")
     movePeriod(action === "previous" ? -1 : 1);
   if (action === "calendar-menu") showCalendarMenu();
@@ -2474,7 +2300,6 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "open") openSchedule(event.detail ? pressedEventId(target, event.clientX) : id);
   if (action === "open-mission") openMission(id);
-  if (action === "day-snooze") snoozeDayCard(id, target.closest(".capture-card"));
   if (action === "day-photo" && screen === "calendar") {
     if (layoutPending) return;
     const row = eventFor(id);
@@ -2486,7 +2311,6 @@ app.addEventListener("click", async (event) => {
   }
   if (action === "back") window.turnBack();
   if (action === "photo") takePhoto();
-  if (action === "snooze") snooze();
   if (action === "remove") {
     confirmScheduleRemoval(id || eventId, screen === "editor" ? target.form?.elements.scope?.value || "single" : undefined);
   }
@@ -2539,7 +2363,6 @@ app.addEventListener("submit", (event) => {
   if (routeGate()) return;
   if (event.target.id === "event-form") saveForm(event.target);
   if (event.target.id === "import-form") saveImport(event.target);
-  if (event.target.id === "snooze-form") saveSnoozeLimit(event.target);
   if (event.target.id === "openai-form") registerOpenAi(event.target);
 });
 refreshEvents();
