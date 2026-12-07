@@ -33,6 +33,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
@@ -41,7 +42,7 @@ public final class MainActivity extends Activity {
     private static final int NOTIFICATION_REQUEST = 5;
     private static final int CALENDAR_REQUEST = 6;
     private WebView web;
-    private volatile String launchId;
+    private final AtomicReference<String> launch = new AtomicReference<>();
     private volatile String photoResult;
     private volatile String calendarResult;
     private File capture;
@@ -51,7 +52,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         AlarmReceiver.createChannels(this);
         if (saved != null) {
-            launchId = saved.getString("launchId");
+            launch.set(saved.getString("launch"));
             photoEventId = saved.getString("photoEventId");
             String name = saved.getString("photoFile");
             if (name != null && name.matches("capture-[0-9a-f-]{36}\\.jpg")) capture = new File(getCacheDir(), name);
@@ -99,9 +100,14 @@ public final class MainActivity extends Activity {
     }
 
     private void captureLaunch(Intent intent) {
-        if (!Schedule.OPEN.equals(intent.getAction())) return;
+        boolean camera = Schedule.CAPTURE.equals(intent.getAction());
+        if (!camera && !Schedule.OPEN.equals(intent.getAction())) return;
         String id = intent.getStringExtra(Schedule.EXTRA_ID);
-        if (id != null && id.matches("[0-9a-f-]{36}")) launchId = id;
+        if (id == null || !id.matches("[0-9a-f-]{36}")) return;
+        if (camera && Schedule.photoCondition(this, id) == null) return;
+        try { launch.set(new JSONObject().put("id", id).put("camera", camera).toString()); }
+        catch (JSONException error) { throw new IllegalStateException(error); }
+        if (camera) Schedule.cancelNotification(this, id);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -119,7 +125,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putString("launchId", launchId);
+        out.putString("launch", launch.get());
         out.putString("photoEventId", photoEventId);
         if (capture != null) out.putString("photoFile", capture.getName());
     }
@@ -164,7 +170,7 @@ public final class MainActivity extends Activity {
             Uri uri = Uri.parse("content://kr.turn.alarm.photo/" + capture.getName());
             Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
                     .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            camera.setClipData(ClipData.newRawUri("한칸 사진", uri));
+            camera.setClipData(ClipData.newRawUri("첫컷 사진", uri));
             ResolveInfo resolved = getPackageManager().resolveActivity(camera, PackageManager.MATCH_DEFAULT_ONLY);
             if (resolved != null) FocusService.setMissionCamera(resolved.activityInfo.packageName);
             startActivityForResult(camera, CAMERA_REQUEST);
@@ -333,7 +339,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public boolean exactAllowed() { return Schedule.exactAllowed(MainActivity.this); }
         @JavascriptInterface public void setupAlarms() { runOnUiThread(MainActivity.this::requestAlarmAccess); }
         @JavascriptInterface public void takePhoto(String id) { runOnUiThread(() -> capturePhoto(id)); }
-        @JavascriptInterface public String takeLaunchId() { String id = launchId; launchId = null; return id; }
+        @JavascriptInterface public String takeLaunch() { return launch.getAndSet(null); }
         @JavascriptInterface public String takePhotoResult() { String result = photoResult; photoResult = null; return result; }
     }
 }

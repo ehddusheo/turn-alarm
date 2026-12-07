@@ -31,6 +31,7 @@ final class Schedule {
     static final long LATE_WINDOW = TEN_MINUTES;
     static final String FIRE = "kr.turn.alarm.FIRE";
     static final String OPEN = "kr.turn.alarm.OPEN";
+    static final String CAPTURE = "kr.turn.alarm.CAPTURE";
     static final String EXTRA_ID = "eventId";
     static final String EXTRA_DUE = "dueAt";
     private static final Object LOCK = new Object();
@@ -381,6 +382,12 @@ final class Schedule {
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    static PendingIntent captureIntent(Context context, String id) {
+        Intent intent = new Intent(context, MainActivity.class).setAction(CAPTURE).setData(uri("capture", id))
+                .putExtra(EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static PendingIntent fireIntent(Context context, String id, long due, int flags) {
         Intent intent = new Intent(context, AlarmReceiver.class).setAction(FIRE).setData(uri("fire", id))
                 .putExtra(EXTRA_ID, id).putExtra(EXTRA_DUE, due);
@@ -467,7 +474,7 @@ final class Schedule {
         }
     }
 
-    private static void cancelNotification(Context context, String id) {
+    static void cancelNotification(Context context, String id) {
         NotificationManager notifications = context.getSystemService(NotificationManager.class);
         if (notifications != null) notifications.cancel(id, 1);
     }

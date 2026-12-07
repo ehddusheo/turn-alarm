@@ -1,12 +1,12 @@
-# 한칸 사진 판독 서버
+# 첫컷 사진 판독 서버
 
 ## Supabase 배포
 
-공개 웹은 `provider.json`에 등록된 Supabase Edge Function을 호출합니다. 기능 배포 디렉터리 `supabase/functions/hankan-photo/`에 `server/supabase/edge.ts`를 `index.ts`로 복사하고, `photo-worker.mjs`와 `beta-usage.mjs`를 같은 디렉터리에 넣습니다. `server/supabase/ledger.sql`을 한칸 프로젝트 DB에 적용하고, 서버의 기존 비밀값을 Edge Function Secrets에 등록합니다. `supabase functions deploy hankan-photo --no-verify-jwt --use-api`로 배포하면 서버가 기존 초대 토큰을 검증하고, 사용량은 Postgres에 저장합니다.
+공개 웹은 `provider.json`에 등록된 Supabase Edge Function을 호출합니다. 기능 배포 디렉터리 `supabase/functions/hankan-photo/`에 `server/supabase/edge.ts`를 `index.ts`로 복사하고, `photo-worker.mjs`와 `beta-usage.mjs`를 같은 디렉터리에 넣습니다. `server/supabase/ledger.sql`을 첫컷 프로젝트 DB에 적용하고, 서버의 기존 비밀값을 Edge Function Secrets에 등록합니다. `supabase functions deploy hankan-photo --no-verify-jwt --use-api`로 배포하면 서버가 기존 초대 토큰을 검증하고, 사용량은 Postgres에 저장합니다.
 
 ## 운영자 결제형 베타
 
-갤럭시 앱이나 한칸 웹의 **설정 → 초대 코드 입력**에서 발급받은 코드를 한 번 입력합니다. 앱에 OpenAI API 키 입력 화면은 없습니다. 웹에서는 앱 설치 없이 사진 미션을 사용할 수 있습니다. 정시 시스템 알림은 Android 앱에서 사용할 수 있습니다.
+갤럭시 앱이나 첫컷 웹의 **설정 → 초대 코드 입력**에서 발급받은 코드를 한 번 입력합니다. 앱에 OpenAI API 키 입력 화면은 없습니다. 웹에서는 앱 설치 없이 사진 미션을 사용할 수 있습니다. 정시 시스템 알림은 Android 앱에서 사용할 수 있습니다.
 
 운영자 키는 Cloudflare Workers의 `OPENAI_API_KEY` 비밀 값으로 담습니다. `HANKAN_BETA_INVITES`에는 초대 코드 SHA-256을 키로, 내부 이용자 ID, 만료 시각, 일·월 판독 한도를 값으로 담습니다. Durable Object에서 사용 횟수와 월 공용 한도를 호출 전에 원자적으로 확인합니다. API의 결제 또는 일시적인 연결 문제가 있으면 화면에 기기 내 확인을 표시하고 로컬 판독을 시도합니다.
 
@@ -22,11 +22,11 @@
 
 ## 이전 Android 앱 연결
 
-한칸 Android 앱은 기본 HTTPS 판독 서버 또는 사용자가 지정한 서버를 통해 OpenAI API 키를 등록합니다. 서버는 등록 중 실제 OpenAI Responses API 호출로 모델 접근을 확인합니다. 한칸은 서버에서 받은 사진 판독 전용 토큰을 기기에 저장합니다.
+첫컷 Android 앱은 기본 HTTPS 판독 서버 또는 사용자가 지정한 서버를 통해 OpenAI API 키를 등록합니다. 서버는 등록 중 실제 OpenAI Responses API 호출로 모델 접근을 확인합니다. 첫컷은 서버에서 받은 사진 판독 전용 토큰을 기기에 저장합니다.
 
 ## 갤럭시에서 연결하기
 
-앱의 **설정 → OpenAI 연결 설정**에서 [본인 OpenAI API 키](https://platform.openai.com/api-keys)만 등록합니다. 한칸의 기본 판독 서버 정보는 `provider.json`에서 읽습니다. API 키 등록에는 짧은 OpenAI 연결 확인 요청이 포함됩니다.
+앱의 **설정 → OpenAI 연결 설정**에서 [본인 OpenAI API 키](https://platform.openai.com/api-keys)만 등록합니다. 첫컷의 기본 판독 서버 정보는 `provider.json`에서 읽습니다. API 키 등록에는 짧은 OpenAI 연결 확인 요청이 포함됩니다.
 
 사진은 GPT-6.1 Terra에 고해상도 입력으로 보내며 추론 수준은 `low`로 설정합니다. **설정 → 모델별 비용**에는 OpenAI가 반환한 모델, 요청 수, 입력·출력 토큰, 월별 USD 예상 비용이 기록됩니다. GPT-6.1 Terra의 표준 단가는 입력 100만 토큰당 $1.00, 캐시 입력 $0.05, 30분 캐시 쓰기 $1.25, 출력 $5.00입니다. 판정에서 거절되어도 토큰 사용량을 받으면 기록합니다. 서비스 등급이 다르거나 사용량 정보가 없을 때는 금액 계산이 불가능할 수 있습니다. [모델 단가](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [OpenAI 사용량](https://platform.openai.com/usage)
 
@@ -37,10 +37,10 @@
 1. 저장소를 체크아웃하고 `server` 폴더에서 `npx wrangler login`을 실행합니다.
 2. `npx wrangler deploy`를 실행하고 배포 결과에 나온 `https://….workers.dev` 주소를 확인합니다.
 3. `openssl rand -hex 32`로 등록 토큰을 암호화할 값을 생성합니다. 이 값을 `npx wrangler secret put HANKAN_REGISTRATION_KEY`가 묻는 입력란에 넣습니다.
-4. 갤럭시에서 **한칸 → 설정 → OpenAI 연결 설정 → 내 서버 사용**을 열고, 본인 서버 주소와 [본인 OpenAI 프로젝트의 API 키](https://platform.openai.com/api-keys)를 입력합니다. **등록**을 누르면 실제 연결을 확인합니다.
+4. 갤럭시에서 **첫컷 → 설정 → OpenAI 연결 설정 → 내 서버 사용**을 열고, 본인 서버 주소와 [본인 OpenAI 프로젝트의 API 키](https://platform.openai.com/api-keys)를 입력합니다. **등록**을 누르면 실제 연결을 확인합니다.
 5. 앱에서 사진 미션을 열고 촬영합니다. OpenAI 호출은 키가 속한 API 프로젝트에 청구됩니다.
 
-등록 서버는 키로 OpenAI 연결을 확인한 뒤 서버에서만 복호화할 수 있는 토큰을 반환합니다. 한칸 앱은 원본 키를 저장하지 않습니다. 서버는 등록 요청 또는 판독 요청에서만 키를 사용하고 키와 사진을 디스크나 데이터베이스에 저장하지 않습니다. 판독 요청에는 조건에 필요한 사진과 사진 조건만 포함하며, Responses API에 `store: false`를 보냅니다. OpenAI 서비스의 데이터 처리 조건은 해당 계정에 적용됩니다.
+등록 서버는 키로 OpenAI 연결을 확인한 뒤 서버에서만 복호화할 수 있는 토큰을 반환합니다. 첫컷 앱은 원본 키를 저장하지 않습니다. 서버는 등록 요청 또는 판독 요청에서만 키를 사용하고 키와 사진을 디스크나 데이터베이스에 저장하지 않습니다. 판독 요청에는 조건에 필요한 사진과 사진 조건만 포함하며, Responses API에 `store: false`를 보냅니다. OpenAI 서비스의 데이터 처리 조건은 해당 계정에 적용됩니다.
 
 앱에서 **연결 해제**를 선택하면 기기의 토큰이 삭제됩니다. 해당 키의 사용을 중지하려면 OpenAI 프로젝트에서 키를 삭제합니다. 서버의 `HANKAN_REGISTRATION_KEY`를 교체하면 그 서버에서 발급받은 기기의 토큰을 다시 등록해야 합니다.
 

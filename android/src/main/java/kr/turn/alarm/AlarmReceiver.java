@@ -5,6 +5,7 @@ import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -20,11 +21,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
     static void createChannels(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
-        NotificationChannel alerts = new NotificationChannel(ALERTS, "한칸 예약 알림", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel alerts = new NotificationChannel(ALERTS, "첫컷 예약 알림", NotificationManager.IMPORTANCE_DEFAULT);
         alerts.setDescription("일정의 첫 예약 시각에 한 번 알립니다.");
         alerts.enableVibration(false);
         manager.createNotificationChannel(alerts);
-        NotificationChannel followUp = new NotificationChannel(FOLLOW_UP, "한칸 미룬 일정", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel followUp = new NotificationChannel(FOLLOW_UP, "첫컷 미룬 일정", NotificationManager.IMPORTANCE_LOW);
         followUp.setDescription("미룬 일정은 소리 없이 알립니다.");
         followUp.setSound(null, null);
         followUp.enableVibration(false);
@@ -51,11 +52,13 @@ public final class AlarmReceiver extends BroadcastReceiver {
         if (manager == null) return;
         String id = event.optString("id");
         String channel = event.optInt("snoozes") > 0 ? FOLLOW_UP : ALERTS;
+        PendingIntent capture = Schedule.captureIntent(context, id);
         Notification notification = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_turn_notification)
                 .setContentTitle(event.optString("title"))
-                .setContentText("사진 미션을 확인해 주세요.")
-                .setContentIntent(Schedule.openIntent(context, id))
+                .setContentText("사진 찍고 시작해요.")
+                .setContentIntent(capture)
+                .addAction(new Notification.Action.Builder(null, "사진 찍기", capture).build())
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
